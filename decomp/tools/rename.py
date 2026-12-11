@@ -193,7 +193,7 @@ def main():
     nword = 0
     if words:
         pat = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(words, key=len, reverse=True))) + r')\b')
-        for f in WORD_FILES + ['decomp/symbols.txt']:
+        for f in WORD_FILES + ['decomp/symbols.txt', 'decomp/tools/gendata.py']:
             b = texts.get(f) or open(f, 'rb').read()
             s = b.decode('utf-8')
             s2, n = pat.subn(lambda m: words[m.group(1)], s)
