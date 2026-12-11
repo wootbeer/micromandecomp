@@ -93,4 +93,5 @@ Settings (MICRO1.INI)
 | Use | NewNumRuns | 0 | 0: shows New Features and the speed dialog; past 40 the registration reminder |
 
 The port keeps the file as `micro1.ini` next to the saves, and its own settings in `microman.ini`
-(`[Port]` section: Fullscreen, Scale, Smooth, Volume, MusicVolume, EffectsVolume, SoundFont).
+(`[Port]` section: Fullscreen, Scale, Smooth, Volume, MusicVolume, EffectsVolume, SoundFont), which
+the Port Settings panel (F9) changes.

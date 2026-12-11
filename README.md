@@ -71,9 +71,14 @@ microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game
 | Pause | Ctrl+P | Start |
 | Menu bar | F10, Esc or right-click | Back / Select (View on the Deck) |
 | Full screen | F11 or Alt+Enter | |
+| Port settings | F9, or Display > Port Settings | Back, then Display > Port Settings |
 
 The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
 the gamepad's d-pad moves, A chooses and B cancels.
+
+Port Settings sets the display (window or full screen), the picture size (fit the window, whole
+multiples, or fill it), sharp or smooth pixels, and the volume of everything, the music and the
+effects. Up and down pick a row, left and right change it; the game waits meanwhile.
 
 Music: the songs are General MIDI files. The port plays them on an emulated OPL3, the Yamaha FM chip
 of the Sound Blaster 16 and most sound cards of 1993, with the DMXOPL instrument bank. Both are built

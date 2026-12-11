@@ -21,11 +21,21 @@ int ui_key_char(int vk);        /* the character a key types, for WM_CHAR, or 0 
 
 /* from the platform */
 void ui_open_menu(void);
+void ui_open_settings(void);    /* the port's settings panel (also in the Display menu) */
 int ui_key(int vk, int down);   /* returns 1 if the UI took the key */
 void ui_text(const char *utf8);
 int ui_mouse(int x, int y, int button, int down);   /* canvas coordinates */
 /* draws the UI into argb (UI_W x UI_H, 0 = transparent) and returns 1, or returns 0 if none */
 int ui_render(uint32_t *argb);
+
+/* the port's settings, for the panel (platform.c): rows of a name and a value that left and right
+ * change */
+int plat_setting_count(void);
+const char *plat_setting_name(int i);
+void plat_setting_value(int i, char *buf, size_t size);
+int plat_setting_editable(int i);
+void plat_setting_change(int i, int dir);      /* dir -1 or +1; applied at once */
+void plat_settings_save(void);
 
 /* from w16_user.c */
 void w16_pump_once(void);

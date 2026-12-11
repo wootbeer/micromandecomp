@@ -637,6 +637,8 @@ void w16_music_poll(void)
 
 /* --- set-up ----------------------------------------------------------------------------------- */
 
+static char music_name[96] = "nothing";
+
 static void load_soundfont(void)
 {
     char path[1100] = "";
@@ -657,13 +659,21 @@ static void load_soundfont(void)
             tsf_set_max_voices(sf, 96);
             tsf_channel_set_bank_preset(sf, 9, 128, 0);
             plat_log("music: SoundFont %s", path);
+            const char *base = path + strlen(path);
+            while (base > path && base[-1] != '/' && base[-1] != '\\')
+                base--;
+            snprintf(music_name, sizeof music_name, "SoundFont %s", base);
             return;
         }
         plat_log("music: cannot load SoundFont %s", path);
     }
     opl = opl_new(RATE);
+    if (opl)
+        snprintf(music_name, sizeof music_name, "OPL3 FM chip (built in)");
     plat_log(opl ? "music: OPL3 FM synthesis with the DMXOPL instruments" : "music: cannot set up the OPL3 player");
 }
+
+const char *sound_music_name(void) { return music_name; }
 
 void sound_configure(const SoundSettings *s)
 {

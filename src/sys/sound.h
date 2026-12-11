@@ -8,5 +8,6 @@ typedef struct {
 } SoundSettings;
 
 void sound_configure(const SoundSettings *s);
+const char *sound_music_name(void);    /* what plays the music, for the settings panel */
 
 #endif

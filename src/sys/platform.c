@@ -110,6 +110,64 @@ static void save_settings(void)
     ini_put_int("EffectsVolume", cfg.sound.effects);
 }
 
+/* --- the settings panel's rows (ui.c draws it) ----------------------------------------------- */
+
+static void apply_display(void);
+
+enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_VOLUME, SET_MUSIC_VOL, SET_EFFECTS_VOL, SET_MUSIC,
+       SET_COUNT };
+
+int plat_setting_count(void) { return SET_COUNT; }
+
+const char *plat_setting_name(int i)
+{
+    static const char *names[SET_COUNT] = {"Display", "Picture size", "Picture filter", "Volume",
+                                           "Music volume", "Effects volume", "Music played by"};
+    return i >= 0 && i < SET_COUNT ? names[i] : "";
+}
+
+void plat_setting_value(int i, char *buf, size_t size)
+{
+    static const char *picture[] = {"Fit the window", "Whole multiples", "Fill the window"};
+    switch (i) {
+    case SET_DISPLAY: snprintf(buf, size, "%s", cfg.fullscreen ? "Full screen" : "Window"); break;
+    case SET_PICTURE: snprintf(buf, size, "%s", picture[cfg.scale >= 0 && cfg.scale < 3 ? cfg.scale : 0]); break;
+    case SET_FILTER: snprintf(buf, size, "%s", cfg.smooth ? "Smooth" : "Sharp pixels"); break;
+    case SET_VOLUME: snprintf(buf, size, "%d%%", cfg.sound.master); break;
+    case SET_MUSIC_VOL: snprintf(buf, size, "%d%%", cfg.sound.music); break;
+    case SET_EFFECTS_VOL: snprintf(buf, size, "%d%%", cfg.sound.effects); break;
+    case SET_MUSIC: snprintf(buf, size, "%s", sound_music_name()); break;
+    default: buf[0] = 0;
+    }
+}
+
+int plat_setting_editable(int i) { return i >= 0 && i < SET_MUSIC; }
+
+static int step_volume(int v, int dir)
+{
+    v += dir * 10;
+    return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+
+void plat_setting_change(int i, int dir)
+{
+    switch (i) {
+    case SET_DISPLAY:
+        cfg.fullscreen = !cfg.fullscreen;
+        apply_display();
+        break;
+    case SET_PICTURE: cfg.scale = (cfg.scale + 3 + dir) % 3; break;
+    case SET_FILTER: cfg.smooth = !cfg.smooth; break;
+    case SET_VOLUME: cfg.sound.master = step_volume(cfg.sound.master, dir); break;
+    case SET_MUSIC_VOL: cfg.sound.music = step_volume(cfg.sound.music, dir); break;
+    case SET_EFFECTS_VOL: cfg.sound.effects = step_volume(cfg.sound.effects, dir); break;
+    }
+    sound_configure(&cfg.sound);
+    w16_screen_dirty();
+}
+
+void plat_settings_save(void) { save_settings(); }
+
 /* --- finding the game ------------------------------------------------------------------------- */
 
 static int has_game(const char *dir)
@@ -209,10 +267,16 @@ static void make_window(void)
     set_icon();
 }
 
+static void apply_display(void)
+{
+    if (window)
+        SDL_SetWindowFullscreen(window, cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
+
 static void toggle_fullscreen(void)
 {
     cfg.fullscreen = !cfg.fullscreen;
-    SDL_SetWindowFullscreen(window, cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    apply_display();
     save_settings();
 }
 
@@ -407,6 +471,10 @@ static void key_event(int vk, int down, int repeat)
     if (ui_active()) {
         w16_key(vk, down);      /* keeps the shift and control state; the game does not see it */
         ui_key(vk, down);
+        return;
+    }
+    if (down && !repeat && vk == VK_F9) {
+        ui_open_settings();
         return;
     }
     if (down && !repeat && (vk == VK_F10 || vk == VK_ESCAPE)) {
