@@ -1,5 +1,10 @@
 # Part I: MICRO1.EXE 2:5644 to 2:8A04 (`src/game/I_objects.c`)
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 There are 50 functions. `decomp/functions.txt` lists 41. The other nine are inside its "2:5796" entry
 (2:5828 to 2:597E): they are never called, and nothing refers to them.
 

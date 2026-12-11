@@ -1,6 +1,11 @@
 Group F: 1:92F2 to 1:BF38 (src/wap/F_sprites.c)
 ================================================
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 Sprite movement against the room's tiles, platforms, the palette, the remap of images and pages,
 MICRO1.GSF and its dialogs, the MCI music. 38 functions, all converted, in the original order.
 
@@ -132,10 +137,10 @@ c. Globals
 | g_02ea | `int16_t` | current power-up kind (saved) | 0 |
 | g_02ec | `int16_t` | power-up frames left (saved) | 0 |
 | g_1990 | `uint8_t[0xF16]` | the MICRO1.GSF image (see e) | bss |
-| g_29a6 | `int16_t` | power-up length (saved) | bss |
+| g_29a6 | `int16_t` | invulnerability frames left (saved); now `g_invulnTime` | bss |
 | g_29b2 | `WAP *` | the WAP context | bss |
 | g_29b6 | `WAPSPRITE *` | the player's sprite | bss |
-| g_29ba | `int16_t` | jump power (7, 0x1C with the jump power-up) (saved) | bss |
+| g_29ba | `int16_t` | jump length in frames (7, 0x1C with the high-jump power-up) (saved); now `g_jumpLength` | bss |
 | g_29bc | `int16_t` | slot picked in the save/restore dialogs, 1..10, 0 none | bss |
 | g_29c0 | `char[]` | the current music file name ("" none); size unknown (bss; longest written "micro1.m0x") | bss |
 
@@ -173,10 +178,10 @@ e. MICRO1.GSF (saved games), 3862 = 0xF16 bytes, read and written whole
         +0x00  char[0x80]  name, NUL-terminated ("(empty)" = free; the save dialog stores up to 126 chars)
         +0x80  word  room number (WAP f4bba)
         +0x82  word  unused
-        +0x84  word  g_29ba  jump power
+        +0x84  word  g_29ba  jump length
         +0x86  word  g_02ea  power-up kind
         +0x88  word  g_02ec  power-up frames left
-        +0x8A  word  g_29a6  power-up length
+        +0x8A  word  g_29a6  invulnerability frames
         +0x8C  0xF6 bytes  the player's WAPSPRITE as in memory (16-bit layout, far pointers included,
                which are meaningless when loaded; 2:6AB8 resets the procedures and tables)
 0x0F16  end

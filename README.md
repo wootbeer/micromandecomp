@@ -35,7 +35,7 @@ different sprites. The original's bugs are kept and commented.
 Building
 --------
 
-Needs CMake 3.16+ and a C compiler. SDL2 is used from the system if CMake finds it; otherwise it is
+Needs CMake 3.16+ and a C and C++ compiler (C++ only for the music chip). SDL2 is used from the system if CMake finds it; otherwise it is
 downloaded and built in.
 
 ```
@@ -44,10 +44,14 @@ cmake --build build --config Release
 ```
 
 - **Windows**: Visual Studio 2019+ (open the folder, or the commands above), or MinGW.
+  To cross-build the exe on Linux: `cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake`.
 - **Linux**: `sudo apt install build-essential cmake libsdl2-dev` (or your distro's), then the above.
 - **Steam Deck**: build on any x86-64 Linux (the program only needs the system C library and SDL2,
   which SteamOS has), copy `microman` and the game files to the Deck, and add it to Steam as a
   non-Steam game. The controls are set up for the Deck's buttons.
+
+Every push is built for Linux and Windows by GitHub Actions (`.github/workflows/build.yml`); the
+programs are under the run's Artifacts.
 
 Playing
 -------

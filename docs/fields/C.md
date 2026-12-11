@@ -1,6 +1,11 @@
 Group C: 1:3D26-1:4CD8, 1:70C8-1:75AE (images and sprites)
 ==========================================================
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 File: `src/wap/C_images.c`. Compiles with `gcc -std=c99 -Wall -Wextra -fsyntax-only` against a scratch
 `wap.h` holding the fields below.
 

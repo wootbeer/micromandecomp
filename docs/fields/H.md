@@ -1,6 +1,11 @@
 Group H: 2:3698 to 2:5644 (`src/game/H_wndproc.c`)
 =================================================
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 (a) Functions
 -------------
 
@@ -93,12 +98,12 @@ Initial values from segment 3; others are 0.
 | g_186c | RECT | | the view in the window: {15, 15, 526, 334}, passed by value to WAP_InitPages |
 | g_1900 | char[] | | the INI file's path (micro1.ini, set elsewhere) |
 | g_198e | HACCEL | | the accelerators (MainAcc) |
-| g_29a6 | int16 | | copy of g_2ec (cheat 5) |
+| g_29a6 | int16 | | invulnerability frames left; cheat 5 sets it from g_2ec |
 | g_29a8 | int16 | | demo countdown (624 at start; 10 when the music ends) |
 | g_29b0 | int16 | | display colours (256 enables the palette paths); set elsewhere |
 | g_29b2 | `WAP *` | | the WAP context |
 | g_29b6 | `WAPSPRITE *` | | the player sprite (set on Restore; on New it is set elsewhere, likely by sub_2_6bc4) |
-| g_29ba | int16 | | player weapon/shot kind? 7 at title start, 0x26 by cheat 2 |
+| g_29ba | int16 | | jump length in frames: 7 at title start, 0x26 by cheat 2 |
 | g_2b7c | HINSTANCE | | the instance |
 | g_2b8c | int16 | | which page shows on the title, 1 or 2 |
 | g_2b92 | `WAPSPRITE *` | | a sprite poked when the music ends (g_2e2) |

@@ -1,6 +1,11 @@
 Worker A: 1:0000-1:179A, 2:A220-2:A970 (`src/wap/A_pages.c`)
 ==============================================================
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 (a) Functions
 -------------
 

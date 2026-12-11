@@ -1,0 +1,86 @@
+# Builds the port on every push and pull request, and keeps the programs as downloads.
+# The game files are not here: the builds are checked, not played.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # the oldest supported Ubuntu, so the program runs on older distros and the Steam Deck
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages for SDL2's backends
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libdecor-0-dev libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev libudev-dev
+      - name: Build (SDL2 fetched and linked in)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+      - name: Check its libraries
+        run: ldd build/microman
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microman-linux-x64
+          path: |
+            build/microman
+            README.md
+            licenses/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Visual Studio (SDL2 fetched and linked in)
+        run: |
+          cmake -S . -B build
+          cmake --build build --config Release -j 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microman-windows-x64
+          path: |
+            build/Release/microman.exe
+            build/Release/*.dll
+            README.md
+            licenses/
+
+  mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - name: Cross-build the Windows exe
+        run: |
+          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win -j4
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Debug build with AddressSanitizer and UBSan, warnings as errors
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build -j4
+
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: The decomp tools compile (running them needs the game files)
+        run: python -m py_compile decomp/tools/*.py

@@ -1,6 +1,11 @@
 Group G: 2:0000 to 2:3698 (`src/game/G_game.c`)
 =================================================
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 The first 31 functions are sprite behaviours (`WAPSPRITE.fa2`), each `int proc(WAPSPRITE *spr)`
 returning 1, cdecl. They are found by their offsets in `push 0x...` before calls to 1:432E
 (WAP_AddSprite) and in the stores to `fa2`/`faa`/`fb2`. A behaviour sees `f70 == 1` on its first
@@ -153,7 +158,7 @@ INI section/key strings: "Speed"/"SkipFrames", "Sound"/"SoundOn", "Sound"/"Music
 | Address | Prototype used | Notes |
 |---|---|---|
 | 1:432E | `WAPSPRITE *WAP_AddSprite(WAP *w, WAPSPRITEPROC proc, int16_t f02, int16_t cls)` | as C; always called with f02 = 1; classes 5 (enemy shots) and 6 (puffs) |
-| 1:9DEA | `void sub_1_9dea(WAP *w, int16_t a, int16_t b, int16_t c)` | (g_29b2, 15, n, m): palette/colour flash? |
+| 1:9DEA | `void sub_1_9dea(WAP *w, int16_t a, int16_t b, int16_t c)` | (g_29b2, 15, n, m): sets a room tile (WAP_SetTile): the boss's room changes after it dies |
 | 1:BDBE | `void sub_1_bdbe(const char *path)` | play a MIDI file |
 | 2:5644 | `int16_t sub_2_5644(void)` | first thing in InitInstance (as I_objects.c) |
 | 2:59FC | `int16_t sub_2_59fc(int16_t lo, int16_t hi)` | random lo..hi |

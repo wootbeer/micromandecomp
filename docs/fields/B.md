@@ -1,5 +1,10 @@
 # Worker B report — MICRO1.EXE 1:179A-1:3D26 (`src/wap/B_draw.c`)
 
+> These are the conversion's working notes, written while everything still had offset names
+> (`sub_1_9dea`, `g_29a6`, `f1c`...), and before the source files were renamed. [docs/NAMES.md](../NAMES.md)
+> gives the real name of each. Where a note and the comments in `src/wap/wap.h` or `src/game/data.h`
+> disagree, the comments are the later, checked reading.
+
 ## (a) Functions
 
 | Address | Proposed name | Prototype | Description |
