@@ -18,6 +18,7 @@ static const PALETTEENTRY static_colors[20] = {
 };
 
 static PALETTEENTRY syspal[256];
+static int erase_pending;     /* WM_PAINT clears the client area with the class brush first */
 static int syspal_nostatic;
 static uint8_t *screen;
 static int screen_w, screen_h;
@@ -412,6 +413,7 @@ HWND CreateWindow(LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int w, in
             screen_h = SCREEN_H - 2 * FRAME - CAPTION - MENUBAR;
         free(screen);
         screen = calloc(1, (size_t)screen_w * screen_h);
+        erase_pending = 1;
         plat_log("window \"%s\": %dx%d, client area %dx%d", win->title, win->w, win->h, screen_w,
                  screen_h);
     }
@@ -462,13 +464,41 @@ HWND GetDesktopWindow(void) { static struct w16_object desk = {K_WINDOW}; return
 void InvalidateRect(HWND w, const RECT *r, BOOL erase)
 {
     (void)r;
-    (void)erase;
+    if (erase)
+        erase_pending = 1;
     if (w == (HWND)main_win || w == NULL)
         paint_pending = 1;
 }
 
+/* the system-palette index of a class's background brush ((HBRUSH)(COLOR_x + 1)), as Windows 3.1's
+ * default colours */
+static int brush_index(HBRUSH b)
+{
+    switch ((uintptr_t)b) {
+    case COLOR_APPWORKSPACE + 1:
+    case 5 + 1:                 /* COLOR_WINDOW */
+        return 255;             /* white */
+    case 15 + 1:                /* COLOR_BTNFACE */
+        return 7;               /* light grey */
+    case 1 + 1:                 /* COLOR_BACKGROUND */
+        return 248;             /* dark grey */
+    default:
+        return 0;
+    }
+}
+
 HDC BeginPaint(HWND w, PAINTSTRUCT *ps)
 {
+    W16Window *win = is_window(w) ? (W16Window *)w : NULL;
+    if (erase_pending && win && win == main_win && screen) {
+        int bg = 0;
+        for (int i = 0; i < nclasses; i++)
+            if (!strcasecmp(classes[i].name, win->cls))
+                bg = brush_index(classes[i].wc.hbrBackground);
+        memset(screen, bg, (size_t)screen_w * screen_h);
+        screen_dirty = 1;
+    }
+    erase_pending = 0;
     memset(ps, 0, sizeof *ps);
     ps->hdc = GetDC(w);
     ps->rcPaint.right = (int16_t)screen_w;

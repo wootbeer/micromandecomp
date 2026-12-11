@@ -234,6 +234,23 @@ static void picture_rect(SDL_Rect *r, int pw, int ph)
     r->y = (wh - r->h) / 2;
 }
 
+/* what the window shows, as drawn (for test scripts: the next frame, before it is presented) */
+static char pending_shot[512];
+
+static void write_shot(const char *file)
+{
+    int ww, wh;
+    SDL_GetRendererOutputSize(renderer, &ww, &wh);
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, ww, wh, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (!s)
+        return;
+    if (SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0) {
+        SDL_SaveBMP(s, file);
+        plat_log("screenshot %s", file);
+    }
+    SDL_FreeSurface(s);
+}
+
 void plat_present(void)
 {
     if (!window)
@@ -272,6 +289,10 @@ void plat_present(void)
         picture_rect(&u, UI_W, UI_H);
         SDL_RenderCopy(renderer, ui_tex, NULL, &u);
     }
+    if (pending_shot[0]) {
+        write_shot(pending_shot);
+        pending_shot[0] = 0;
+    }
     SDL_RenderPresent(renderer);
 }
 
@@ -309,25 +330,8 @@ static void script_load(void)
 
 static void save_shot(const char *file)
 {
-    int cw, ch;
-    w16_client_size(&cw, &ch);
-    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, UI_W, UI_H, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (!s || !pixels)
-        return;
-    SDL_FillRect(s, NULL, 0xff000000u);
-    uint32_t *d = s->pixels;
-    for (int y = 0; y < ch && y < UI_H; y++)
-        for (int x = 0; x < cw && x < UI_W; x++)
-            d[y * UI_W + x] = pixels[y * cw + x];
-    if (ui_render(ui_pixels))
-        for (int i = 0; i < UI_W * UI_H; i++) {
-            uint32_t c = ui_pixels[i];
-            if (c >> 24)
-                d[i] = c | 0xff000000u;
-        }
-    SDL_SaveBMP(s, file);
-    SDL_FreeSurface(s);
-    plat_log("screenshot %s", file);
+    snprintf(pending_shot, sizeof pending_shot, "%s", file);
+    plat_present();
 }
 
 static void key_event(int vk, int down, int repeat);

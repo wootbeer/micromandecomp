@@ -11,16 +11,70 @@ You need your own copy of the game to play.
 Status
 ------
 
-Early work. See [docs/PLAN.md](docs/PLAN.md) for the road map and [docs/NOTES.md](docs/NOTES.md) for
-how the original is put together.
+**Playable.** The whole of MICRO1.EXE is in C and runs on SDL2: the title pages, the demo, the game,
+menus, dialogs, saves, sound effects and music. See [docs/PLAN.md](docs/PLAN.md) for the road map and
+[docs/NOTES.md](docs/NOTES.md) for how the original is put together.
 
 | Part | Where | Status |
 |---|---|---|
 | Analysis tools (NE reader, disassembler, resources) | `decomp/tools/` | done |
 | Function map, 214 functions | `decomp/functions.txt` | done |
-| WAP engine (segment 1) in C | `src/wap/` | in progress |
-| Game (segment 2) in C | `src/game/` | in progress |
-| Windows 3.1 layer on SDL2 | `src/sys/` | in progress |
+| WAP engine (segment 1) in C | `src/wap/` | done, names still being given |
+| Game (segment 2) in C | `src/game/` | done, names still being given |
+| Windows 3.1 layer on SDL2 | `src/sys/` | done |
+| Windows, Linux, Steam Deck builds | `CMakeLists.txt` | done |
+| Android | | planned |
+
+The C keeps the original's structure: one C function for each function of the EXE, in the same order,
+each marked with its address (`/* 1:179A */`). Fields and globals are still named after their
+offsets (`spr->f1e`, `g_2a6`); the reports in `docs/fields/` say what each one is, and they are being
+renamed as they are understood. The original's bugs are kept and commented.
+
+Building
+--------
+
+Needs CMake 3.16+ and a C compiler. SDL2 is used from the system if CMake finds it; otherwise it is
+downloaded and built in.
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+- **Windows**: Visual Studio 2019+ (open the folder, or the commands above), or MinGW.
+- **Linux**: `sudo apt install build-essential cmake libsdl2-dev` (or your distro's), then the above.
+- **Steam Deck**: build on any x86-64 Linux (the program only needs the system C library and SDL2,
+  which SteamOS has), copy `microman` and the game files to the Deck, and add it to Steam as a
+  non-Steam game. The controls are set up for the Deck's buttons.
+
+Playing
+-------
+
+Put the game files in a `gamefiles` folder next to the program (or give their folder on the command
+line, or set `MICROMAN_DIR`), and run `microman`.
+
+```
+microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game folder]
+```
+
+| | Keyboard | Gamepad |
+|---|---|---|
+| Move, climb | arrow keys | d-pad, left stick |
+| Jump | Space | A, left shoulder |
+| Fire | Insert or Z | B, X, right shoulder |
+| Pause | Ctrl+P | Start |
+| Menu bar | F10, Esc or right-click | Back / Select (View on the Deck) |
+| Full screen | F11 or Alt+Enter | |
+
+The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
+the gamepad's d-pad moves, A chooses and B cancels.
+
+Music: the songs are MIDI files. With a General MIDI SoundFont (`.sf2`) next to the game files, or
+named with `--soundfont`, they are played with it ([TinySoundFont](https://github.com/schellingb/TinySoundFont));
+without one, a small built-in synthesizer plays them. GeneralUser GS or FluidR3_GM sound good.
+
+Settings and saves (`micro1.ini`, `micro1.gsf`) go in the game folder, or the `--saves` folder.
+`microman.log` there says what the port found and did.
 
 Game Files
 ----------

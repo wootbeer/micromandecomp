@@ -79,6 +79,18 @@ STORY, SAVEGAME, RESTOREGAME, SETANISPEED, NEWFEATURES, ABOUTMUSIC, ABOUTMONOLIT
 Settings (MICRO1.INI)
 ---------------------
 
-`[Animation] SkipFrames, Speed`, `[Sound] SoundOn, Music, UseWaveMix`,
-`[Display] FancyWipes, RemapPal, EnergyBar`, `[Timer] Speed`, and `NumRuns`/`NewNumRuns`
-(the shareware run counter).
+| Section | Key | Default | What |
+|---|---|---|---|
+| Speed | SkipFrames | 0 | draw every other frame |
+| Speed | Timer | 45 (Fast) | ms per tick: 25 Fastest, 35, 45, 55 Medium, 65, 75, 85 Slowest |
+| Sound | SoundOn | 1 | sound effects |
+| Sound | Music | 1 | MIDI music |
+| Sound | UseWaveMix | 1 | mix effects (WaveMix) instead of one at a time |
+| Display | FancyWipes | 1 | wipes between pages |
+| Display | RemapPal | 1 | remap the images to the palette |
+| Display | EnergyBar | 1 | the energy bar |
+| Use | NumRuns | 0 | runs, +1 each time |
+| Use | NewNumRuns | 0 | 0: shows New Features and the speed dialog; past 40 the registration reminder |
+
+The port keeps the file as `micro1.ini` next to the saves, and its own settings in `microman.ini`
+(`[Port]` section: Fullscreen, Scale, Smooth, Volume, MusicVolume, EffectsVolume, SoundFont).

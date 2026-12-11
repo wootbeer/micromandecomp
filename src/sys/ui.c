@@ -62,6 +62,15 @@ static void bevel(int x, int y, int w, int h, int pressed)
     }
 }
 
+/* a filled circle */
+static void disc(int cx, int cy, int r, uint32_t c)
+{
+    for (int y = -r; y <= r; y++)
+        for (int x = -r; x <= r; x++)
+            if (x * x + y * y <= r * r)
+                fill(cx + x, cy + y, 1, 1, c);
+}
+
 static int glyph_of(unsigned char ch)
 {
     if (ch == 0xa9)
@@ -71,10 +80,45 @@ static int glyph_of(unsigned char ch)
     return ch - 32;
 }
 
+/* The font is proportional, like Windows' System font: each glyph of the 8x16 font is drawn from
+ * its first lit column and advances by its lit width plus one. */
+static signed char glyph_left[95], glyph_adv[95];
+
+static void font_init(void)
+{
+    if (glyph_adv[1])
+        return;
+    for (int g = 0; g < 95; g++) {
+        int lo = 8, hi = -1;
+        for (int row = 0; row < 16; row++)
+            for (int b = 0; b < 8; b++)
+                if (font8x16[g][row] & (0x80 >> b)) {
+                    if (b < lo)
+                        lo = b;
+                    if (b > hi)
+                        hi = b;
+                }
+        if (hi < 0) {
+            glyph_left[g] = 0;
+            glyph_adv[g] = 4;   /* space */
+        } else {
+            glyph_left[g] = (signed char)lo;
+            glyph_adv[g] = (signed char)(hi - lo + 2);
+        }
+    }
+}
+
+static int char_width(unsigned char ch)
+{
+    font_init();
+    return glyph_adv[glyph_of(ch)];
+}
+
 /* text at (x, y), up to n chars; '&' marks the mnemonic (underlined) */
 static int text_n(int x, int y, const char *s, int n, uint32_t c)
 {
     int cx = x, ul = 0;
+    font_init();
     for (int k = 0; k < n && s[k]; k++) {
         unsigned char ch = (unsigned char)s[k];
         if (ch == '&' && s[k + 1] && s[k + 1] != '&') {
@@ -83,30 +127,43 @@ static int text_n(int x, int y, const char *s, int n, uint32_t c)
         }
         if (ch == '\t')
             break;
-        const unsigned char *g = font8x16[glyph_of(ch)];
+        int g = glyph_of(ch);
+        const unsigned char *bits = font8x16[g];
         for (int row = 0; row < 16; row++)
             for (int b = 0; b < 8; b++)
-                if (g[row] & (0x80 >> b)) {
-                    int px = cx + b, py = y + row;
+                if (bits[row] & (0x80 >> b)) {
+                    int px = cx + b - glyph_left[g], py = y + row;
                     if (px >= 0 && px < UI_W && py >= 0 && py < UI_H)
                         cv[py * UI_W + px] = c;
                 }
         if (ul) {
-            fill(cx, y + 14, 8, 1, c);
+            fill(cx, y + 14, glyph_adv[g] - 1, 1, c);
             ul = 0;
         }
-        cx += 8;
+        cx += glyph_adv[g];
     }
     return cx - x;
 }
 
-static int text_width(const char *s)
+/* the width of up to n chars of s */
+static int text_width_n(const char *s, int n)
 {
-    int n = 0;
-    for (; *s && *s != '\t'; s++)
-        if (!(*s == '&' && s[1] && s[1] != '&'))
-            n++;
-    return n * 8;
+    int w = 0;
+    for (int k = 0; k < n && s[k] && s[k] != '\t'; k++)
+        if (!(s[k] == '&' && s[k + 1] && s[k + 1] != '&'))
+            w += char_width((unsigned char)s[k]);
+    return w;
+}
+
+static int text_width(const char *s) { return text_width_n(s, 1 << 30); }
+
+/* how many chars of s fit in w pixels */
+static int fit_chars(const char *s, int w)
+{
+    int n = 0, x = 0;
+    while (s[n] && x + char_width((unsigned char)s[n]) <= w)
+        x += char_width((unsigned char)s[n++]);
+    return n;
 }
 
 static void text(int x, int y, const char *s, uint32_t c) { text_n(x, y, s, 1 << 30, c); }
@@ -114,26 +171,31 @@ static void text(int x, int y, const char *s, uint32_t c) { text_n(x, y, s, 1 <<
 /* word-wrapped text in a box; align 0 left, 1 centre, 2 right */
 static void text_box(int x, int y, int w, int h, const char *s, int align, uint32_t c)
 {
-    int cols = w / 8 > 0 ? w / 8 : 1;
     int line = 0;
     while (*s && (line == 0 || (line + 1) * 16 <= h + 8)) {
-        int n = (int)strlen(s), take = n;
-        if (n > cols) {
-            take = cols;
-            while (take > 0 && s[take] != ' ')
-                take--;
-            if (take == 0)
-                take = cols;
+        int n = 0;
+        while (s[n] && s[n] != '\n' && s[n] != '\r')
+            n++;
+        int take = fit_chars(s, w);
+        if (take >= n) {
+            take = n;
+        } else {
+            int t = take;
+            while (t > 0 && s[t] != ' ')
+                t--;
+            take = t > 0 ? t : (take > 0 ? take : 1);
         }
-        int lw = 0;
-        for (int k = 0; k < take; k++)
-            if (!(s[k] == '&' && s[k + 1] != '&'))
-                lw += 8;
+        int lw = text_width_n(s, take);
         int lx = align == 1 ? x + (w - lw) / 2 : align == 2 ? x + w - lw : x;
         text_n(lx, y + line * 16, s, take, c);
         s += take;
-        while (*s == ' ')
+        if (*s == '\r')
             s++;
+        if (*s == '\n')
+            s++;
+        else
+            while (*s == ' ')
+                s++;
         line++;
     }
 }
@@ -302,7 +364,7 @@ static void menu_popup_rect(int *x, int *y, int *w, int *h)
     int tw = 0;
     for (int i = 0; i < pop->nsub; i++) {
         const char *t = pop->sub[i].text, *tab = strchr(t, '\t');
-        int a = text_width(t) + (tab ? 24 + (int)strlen(tab + 1) * 8 : 0);
+        int a = text_width(t) + (tab ? 24 + text_width(tab + 1) : 0);
         if (a > tw)
             tw = a;
     }
@@ -361,7 +423,7 @@ static void menu_draw(void)
         text(px + 20, y + 2, it->text, c);
         const char *tab = strchr(it->text, '\t');
         if (tab)
-            text(px + pw - 12 - (int)strlen(tab + 1) * 8, y + 2, tab + 1, c);
+            text(px + pw - 12 - text_width(tab + 1), y + 2, tab + 1, c);
         y += 20;
     }
 }
@@ -865,10 +927,22 @@ static void dialog_draw(Dialog *d, int top)
         case CT_CHECK:
         case CT_RADIO: {
             int by = c->y + (c->h - 12) / 2;
-            fill(c->x, by, 12, 12, C_WHITE);
-            frame(c->x, by, 12, 12, C_BLACK);
-            if (c->checked)
-                fill(c->x + 3, by + 3, 6, 6, C_BLACK);
+            if (c->type == CT_RADIO) {
+                disc(c->x + 6, by + 6, 6, C_BLACK);
+                disc(c->x + 6, by + 6, 5, C_WHITE);
+                if (c->checked)
+                    disc(c->x + 6, by + 6, 3, C_BLACK);
+            } else {
+                fill(c->x, by, 12, 12, C_WHITE);
+                frame(c->x, by, 12, 12, C_BLACK);
+                if (c->checked) {
+                    /* a cross, as Windows 3.1 drew it */
+                    for (int k = 2; k < 10; k++) {
+                        fill(c->x + k, by + k, 1, 1, C_BLACK);
+                        fill(c->x + 11 - k, by + k, 1, 1, C_BLACK);
+                    }
+                }
+            }
             text(c->x + 18, c->y + (c->h - 16) / 2, c->text, C_BLACK);
             if (fx)
                 frame(c->x + 16, c->y + (c->h - 16) / 2 - 1, text_width(c->text) + 4, 18, C_SHADOW);
@@ -884,9 +958,9 @@ static void dialog_draw(Dialog *d, int top)
         case CT_EDIT:
             fill(c->x, c->y, c->w, c->h, C_WHITE);
             frame(c->x, c->y, c->w, c->h, fx ? C_HILITE : C_BLACK);
-            text_n(c->x + 3, c->y + (c->h - 16) / 2, c->text, (c->w - 6) / 8, C_BLACK);
+            text_n(c->x + 3, c->y + (c->h - 16) / 2, c->text, fit_chars(c->text, c->w - 6), C_BLACK);
             if (fx && !c->readonly) {
-                int cx = c->x + 3 + (int)strlen(c->text) * 8;
+                int cx = c->x + 3 + text_width(c->text);
                 if (cx < c->x + c->w - 2 && (plat_ticks() / 400) % 2)
                     fill(cx, c->y + 2, 1, c->h - 4, C_BLACK);
             }
