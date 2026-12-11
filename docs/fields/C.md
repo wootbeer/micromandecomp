@@ -161,6 +161,11 @@ Shooting, 2 Player Climbing, 3 Plr Climb/Shoot, 4 Player Hit, 9 (Room Patterns) 
 50 Flip Shooter, 51 Magnet, 52 Bubble Ship, 53 Spin Shooter, 54 Small Energy, 55 Big Energy,
 56 Circle Shooter, 57 Spring, 58 Save Disk Icon.
 
+The Demo sign (image 0x2C, 9 frames of 113x43) spins about its upright axis: in some frames the
+lettering reads backwards (its back face). Those frames are drawn that way in MICRO1.IMG: the demo
+draws them with the unclipped routine, which never mirrors (checked in the port: frame_count 9,
+frames 1 to 9 of table 0AA8).
+
 (f) Doubts and kept bugs
 ------------------------
 
