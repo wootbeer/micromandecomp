@@ -71,12 +71,29 @@ microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game
 The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
 the gamepad's d-pad moves, A chooses and B cancels.
 
-Music: the songs are MIDI files. With a General MIDI SoundFont (`.sf2`) next to the game files, or
-named with `--soundfont`, they are played with it ([TinySoundFont](https://github.com/schellingb/TinySoundFont));
-without one, a small built-in synthesizer plays them. GeneralUser GS or FluidR3_GM sound good.
+Music: the songs are General MIDI files. The port plays them on an emulated OPL3, the Yamaha FM chip
+of the Sound Blaster 16 and most sound cards of 1993, with the DMXOPL instrument bank. Both are built
+into the program, so the music works with nothing to download or install. To use a SoundFont
+instead, put a General MIDI `.sf2` next to the game files (`soundfont.sf2`, `GeneralUser GS.sf2`,
+`FluidR3_GM.sf2`) or name one with `--soundfont`.
 
 Settings and saves (`micro1.ini`, `micro1.gsf`) go in the game folder, or the `--saves` folder.
 `microman.log` there says what the port found and did.
+
+Built in
+--------
+
+The program includes these, under their own licenses (all allow use in a free or commercial program;
+the texts are in [licenses/](licenses)):
+
+| What | Used for | License |
+|---|---|---|
+| [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles | the OPL3 FM chip | BSD 3-clause |
+| [ymfmidi](https://github.com/devinacker/ymfmidi) by Devin Acker | playing MIDI on it | BSD 3-clause |
+| [DMXOPL](https://github.com/sneakernets/DMXOPL) by sneakernets | the General MIDI FM instruments | MIT |
+| [TinySoundFont](https://github.com/schellingb/TinySoundFont) by Bernhard Schelling | SoundFonts, MIDI files | MIT |
+| [DejaVu Sans Mono](https://dejavu-fonts.github.io/) | the menu and dialog font | Bitstream Vera |
+| [SDL2](https://libsdl.org/) | window, input, audio | zlib |
 
 Game Files
 ----------

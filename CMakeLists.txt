@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(MicroMan C)
+project(MicroMan C CXX)
 
 # MicroMan -- the decompiled game, built for today's systems.
 #
@@ -14,6 +14,8 @@ project(MicroMan C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(MICROMAN_FETCH_SDL2 "Download and build SDL2 if it isn't found" ON)
 
@@ -57,8 +59,33 @@ set(SYS_SOURCES
 	src/sys/ui.c
 	src/sys/platform.c)
 
+# the music: an OPL3 FM chip (ymfm), a MIDI player for it (ymfmidi) and the DMXOPL instrument bank,
+# all built in (C++; see licenses/)
+add_library(oplmusic STATIC
+	src/sys/opl_music.cpp
+	src/sys/vendor/ymfm/ymfm_opl.cpp
+	src/sys/vendor/ymfm/ymfm_adpcm.cpp
+	src/sys/vendor/ymfm/ymfm_pcm.cpp
+	src/sys/vendor/ymfmidi/patches.cpp
+	src/sys/vendor/ymfmidi/patchnames.cpp
+	src/sys/vendor/ymfmidi/player.cpp
+	src/sys/vendor/ymfmidi/sequence.cpp
+	src/sys/vendor/ymfmidi/sequence_hmi.cpp
+	src/sys/vendor/ymfmidi/sequence_hmp.cpp
+	src/sys/vendor/ymfmidi/sequence_mid.cpp
+	src/sys/vendor/ymfmidi/sequence_mus.cpp
+	src/sys/vendor/ymfmidi/sequence_xmi.cpp)
+target_include_directories(oplmusic PRIVATE src/sys/vendor/ymfm)
+if(MSVC)
+	target_compile_options(oplmusic PRIVATE /W1)
+	target_compile_definitions(oplmusic PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+	target_compile_options(oplmusic PRIVATE -w)
+endif()
+
 add_executable(microman WIN32 ${WAP_SOURCES} ${GAME_SOURCES} ${SYS_SOURCES})
 target_include_directories(microman PRIVATE src/sys src/wap src/game)
+target_link_libraries(microman PRIVATE oplmusic)
 
 if(MSVC)
 	target_compile_options(microman PRIVATE /W3 /wd4244 /wd4245 /wd4305 /wd4996 /wd4267 /wd4201)
@@ -74,10 +101,10 @@ endif()
 
 if(MINGW)
 	# no MinGW runtime DLLs needed next to the exe
-	target_link_options(microman PRIVATE -static-libgcc -static)
+	target_link_options(microman PRIVATE -static-libgcc -static-libstdc++ -static)
 elseif(UNIX AND NOT APPLE AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
 	# only needs the system C library, so it runs on other distros and the Steam Deck
-	target_link_options(microman PRIVATE -static-libgcc)
+	target_link_options(microman PRIVATE -static-libgcc -static-libstdc++)
 endif()
 
 if(TARGET SDL2::SDL2main)

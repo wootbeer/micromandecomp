@@ -1,10 +1,13 @@
 /* w16_sound.c: MMSYSTEM and WAVEMIX.DLL for the port: sndPlaySound, WaveMix's channels, and MIDI
  * music through MCI ("open micro1.m01 type sequencer alias CurMusic", "play CurMusic notify").
  *
- * Everything is mixed here into one SDL audio stream. Music is played by TinySoundFont when a
- * SoundFont (.sf2) is found, otherwise by a small built-in synthesizer, so it always plays. */
+ * Everything is mixed here into one SDL audio stream. Music plays on an emulated OPL3 FM chip with
+ * a General MIDI instrument bank, both built into the program (opl_music.cpp), so it sounds like a
+ * Sound Blaster of the time with nothing to install. A SoundFont (.sf2) put next to the game, or
+ * named in the settings, is played by TinySoundFont instead. */
 #include "w16_int.h"
 #include "sound.h"
+#include "opl_music.h"
 
 #include <SDL.h>
 #include <ctype.h>
@@ -177,158 +180,17 @@ static int voice_mix(Voice *v, float *out, int frames, float gain)
 
 static tsf *sf;                 /* the SoundFont synthesizer, if there is a SoundFont */
 
-/* the built-in synthesizer: simple voices shaped by the instrument family */
-#define SYN_VOICES 32
-typedef struct {
-    int on, ch, key;
-    float phase, freq, amp, env;
-    float attack, decay, sustain, release;
-    int releasing;
-    int wave;                   /* 0 sine-ish, 1 square, 2 saw, 3 noise drum, 4 tone drum */
-    float t;
-    uint32_t noise;
-} SynVoice;
-
-typedef struct {
-    int program;
-    float volume, expression, pan;
-    float bend;                 /* semitones */
-    int sustain;
-} SynChannel;
-
-static SynVoice syn[SYN_VOICES];
-static SynChannel chans[16];
-
-static void syn_reset(void)
-{
-    memset(syn, 0, sizeof syn);
-    for (int i = 0; i < 16; i++)
-        chans[i] = (SynChannel){0, 100 / 127.0f, 1.0f, 0.5f, 0.0f, 0};
-}
-
-static void syn_note_on(int ch, int key, int vel)
-{
-    SynVoice *v = NULL;
-    for (int i = 0; i < SYN_VOICES && !v; i++)
-        if (!syn[i].on)
-            v = &syn[i];
-    if (!v) {
-        v = &syn[0];
-        for (int i = 1; i < SYN_VOICES; i++)
-            if (syn[i].env < v->env)
-                v = &syn[i];
-    }
-    memset(v, 0, sizeof *v);
-    v->on = 1;
-    v->ch = ch;
-    v->key = key;
-    v->amp = vel / 127.0f;
-    v->freq = 440.0f * powf(2.0f, (key - 69) / 12.0f);
-    v->noise = 0x12345u + (uint32_t)key * 7919u;
-    int prog = chans[ch].program, fam = prog / 8;
-    if (ch == 9) {
-        /* drums: bass drums and toms are pitched thumps, the rest noise */
-        int tonal = key == 35 || key == 36 || (key >= 41 && key <= 50 && key % 2 == 1);
-        v->wave = tonal ? 4 : 3;
-        v->freq = tonal ? 50.0f + (key - 35) * 8.0f : 0;
-        v->attack = 0.001f;
-        v->decay = key == 42 || key == 44 ? 0.05f : key == 49 || key == 57 ? 0.6f : 0.15f;
-        v->sustain = 0;
-        v->release = 0.05f;
-        return;
-    }
-    switch (fam) {
-    case 0: case 1: case 2:     /* pianos, chromatic percussion, organs */
-        v->wave = fam == 2 ? 1 : 0;
-        v->attack = 0.003f; v->decay = fam == 2 ? 0.05f : 0.8f; v->sustain = fam == 2 ? 0.7f : 0.25f;
-        v->release = 0.2f;
-        break;
-    case 4: case 5: case 6: case 11:    /* strings, ensembles, brass, pipes */
-        v->wave = 2;
-        v->attack = 0.04f; v->decay = 0.2f; v->sustain = 0.75f; v->release = 0.25f;
-        break;
-    case 3: case 9: case 10:    /* guitars, pipes/leads */
-        v->wave = 1;
-        v->attack = 0.005f; v->decay = 0.3f; v->sustain = 0.5f; v->release = 0.15f;
-        break;
-    case 4 * 2:                 /* basses */
-    default:
-        v->wave = prog >= 32 && prog < 40 ? 0 : 2;
-        v->attack = 0.005f; v->decay = 0.4f; v->sustain = 0.5f; v->release = 0.15f;
-        break;
-    }
-}
-
-static void syn_note_off(int ch, int key)
-{
-    for (int i = 0; i < SYN_VOICES; i++)
-        if (syn[i].on && syn[i].ch == ch && syn[i].key == key && !syn[i].releasing) {
-            if (chans[ch].sustain)
-                syn[i].releasing = 2;   /* released when the pedal comes up */
-            else
-                syn[i].releasing = 1;
-        }
-}
-
-static void syn_render(float *out, int frames, float gain)
-{
-    const float dt = 1.0f / RATE;
-    for (int i = 0; i < SYN_VOICES; i++) {
-        SynVoice *v = &syn[i];
-        if (!v->on)
-            continue;
-        SynChannel *c = &chans[v->ch];
-        float f = v->freq * powf(2.0f, c->bend / 12.0f);
-        float g = v->amp * c->volume * c->expression * gain * 0.22f;
-        float pl = cosf(c->pan * 1.5707963f), pr = sinf(c->pan * 1.5707963f);
-        for (int k = 0; k < frames; k++) {
-            /* envelope */
-            if (v->releasing == 1) {
-                v->env -= dt / (v->release > 0 ? v->release : 0.01f) * (v->env > 0.0f ? 1.0f : 0.0f);
-                if (v->env <= 0.0f) {
-                    v->on = 0;
-                    break;
-                }
-            } else if (v->t < v->attack) {
-                v->env = v->t / v->attack;
-            } else {
-                float target = v->sustain;
-                v->env += (target - v->env) * (dt / (v->decay > 0 ? v->decay : 0.01f));
-                if (v->sustain == 0 && v->env < 0.002f) {
-                    v->on = 0;
-                    break;
-                }
-            }
-            v->t += dt;
-            float s;
-            switch (v->wave) {
-            case 0: s = sinf(v->phase * 6.2831853f) * 0.8f + sinf(v->phase * 12.566371f) * 0.2f; break;
-            case 1: s = v->phase < 0.5f ? 0.5f : -0.5f; break;
-            case 2: s = (v->phase * 2.0f - 1.0f) * 0.6f; break;
-            case 3:
-                v->noise = v->noise * 1664525u + 1013904223u;
-                s = ((int32_t)v->noise >> 16) / 32768.0f * 0.6f;
-                break;
-            default:
-                s = sinf(v->phase * 6.2831853f);
-                f *= 0.99985f;     /* the thump falls in pitch */
-            }
-            v->phase += f * dt;
-            v->phase -= floorf(v->phase);
-            s *= v->env * g;
-            out[k * 2] += s * pl;
-            out[k * 2 + 1] += s * pr;
-        }
-    }
-}
+static OplMusic *opl;          /* the OPL3 player, used when there is no SoundFont */
 
 /* the song being played */
 typedef struct {
     char alias[32];
     char file[64];
     int id;
-    tml_message *song;
+    tml_message *song;          /* for TinySoundFont */
     tml_message *at;
+    unsigned char *mid;         /* the file, for the OPL3 player */
+    size_t midsize;
     double ms;                  /* position */
     int playing;
     HWND notify;
@@ -339,49 +201,17 @@ typedef struct {
 #define NSONGS 4
 static Song songs[NSONGS];
 static int next_id = 1;
+static Song *opl_song;          /* the song loaded into the OPL3 player */
 
 static void synth_event(const tml_message *m)
 {
     int ch = m->channel & 15;
-    if (sf) {
-        switch (m->type) {
-        case TML_PROGRAM_CHANGE: tsf_channel_set_presetnumber(sf, ch, m->program, ch == 9); break;
-        case TML_NOTE_ON: tsf_channel_note_on(sf, ch, m->key, m->velocity / 127.0f); break;
-        case TML_NOTE_OFF: tsf_channel_note_off(sf, ch, m->key); break;
-        case TML_PITCH_BEND: tsf_channel_set_pitchwheel(sf, ch, m->pitch_bend); break;
-        case TML_CONTROL_CHANGE: tsf_channel_midi_control(sf, ch, m->control, m->control_value); break;
-        }
-        return;
-    }
     switch (m->type) {
-    case TML_PROGRAM_CHANGE: chans[ch].program = m->program; break;
-    case TML_NOTE_ON:
-        if (m->velocity)
-            syn_note_on(ch, m->key, m->velocity);
-        else
-            syn_note_off(ch, m->key);
-        break;
-    case TML_NOTE_OFF: syn_note_off(ch, m->key); break;
-    case TML_PITCH_BEND: chans[ch].bend = (m->pitch_bend - 8192) / 8192.0f * 2.0f; break;
-    case TML_CONTROL_CHANGE:
-        switch (m->control) {
-        case 7: chans[ch].volume = m->control_value / 127.0f; break;
-        case 10: chans[ch].pan = m->control_value / 127.0f; break;
-        case 11: chans[ch].expression = m->control_value / 127.0f; break;
-        case 64:
-            chans[ch].sustain = m->control_value >= 64;
-            if (!chans[ch].sustain)
-                for (int i = 0; i < SYN_VOICES; i++)
-                    if (syn[i].on && syn[i].ch == ch && syn[i].releasing == 2)
-                        syn[i].releasing = 1;
-            break;
-        case 120: case 123:
-            for (int i = 0; i < SYN_VOICES; i++)
-                if (syn[i].ch == ch)
-                    syn[i].releasing = 1;
-            break;
-        }
-        break;
+    case TML_PROGRAM_CHANGE: tsf_channel_set_presetnumber(sf, ch, m->program, ch == 9); break;
+    case TML_NOTE_ON: tsf_channel_note_on(sf, ch, m->key, m->velocity / 127.0f); break;
+    case TML_NOTE_OFF: tsf_channel_note_off(sf, ch, m->key); break;
+    case TML_PITCH_BEND: tsf_channel_set_pitchwheel(sf, ch, m->pitch_bend); break;
+    case TML_CONTROL_CHANGE: tsf_channel_midi_control(sf, ch, m->control, m->control_value); break;
     }
 }
 
@@ -391,16 +221,10 @@ static void synth_all_off(void)
         tsf_note_off_all(sf);
         for (int c = 0; c < 16; c++)
             tsf_channel_midi_control(sf, c, 121, 0);
-    } else {
-        for (int i = 0; i < SYN_VOICES; i++)
-            syn[i].releasing = 1;
-        for (int c = 0; c < 16; c++) {
-            chans[c].bend = 0;
-            chans[c].sustain = 0;
-        }
     }
 }
 
+/* SoundFont: send the song's events up to its new position */
 static void song_advance(Song *s, double ms)
 {
     s->ms += ms;
@@ -417,6 +241,7 @@ static void song_advance(Song *s, double ms)
 /* --- the audio callback ----------------------------------------------------------------------- */
 
 static float mixbuf[4096 * 2];
+static int16_t oplbuf[4096 * 2];
 
 static void audio_cb(void *ud, Uint8 *stream, int bytes)
 {
@@ -430,19 +255,26 @@ static void audio_cb(void *ud, Uint8 *stream, int bytes)
         float mu = settings.master / 100.0f * settings.music / 100.0f;
         for (int i = 0; i < NVOICES; i++)
             voice_mix(&voices[i], mixbuf, n, fx * 0.9f);
-        /* music, in steps of up to 64 frames so events land close to their time */
-        if (sf)
+        if (sf) {
+            /* in steps of up to 64 frames so events land close to their time */
             tsf_set_volume(sf, mu);
-        for (int done = 0; done < n;) {
-            int step = n - done > 64 ? 64 : n - done;
-            for (int i = 0; i < NSONGS; i++)
-                if (songs[i].playing)
-                    song_advance(&songs[i], step * 1000.0 / RATE);
-            if (sf)
+            for (int done = 0; done < n;) {
+                int step = n - done > 64 ? 64 : n - done;
+                for (int i = 0; i < NSONGS; i++)
+                    if (songs[i].playing)
+                        song_advance(&songs[i], step * 1000.0 / RATE);
                 tsf_render_float(sf, mixbuf + done * 2, step, 1);
-            else
-                syn_render(mixbuf + done * 2, step, mu);
-            done += step;
+                done += step;
+            }
+        } else if (opl && opl_song && opl_song->playing) {
+            opl_render(opl, oplbuf, (unsigned)n);
+            float g = mu * 0.55f / 32768.0f;   /* the chip alone reaches full scale: room for effects */
+            for (int i = 0; i < n * 2; i++)
+                mixbuf[i] += oplbuf[i] * g;
+            if (opl_at_end(opl)) {
+                opl_song->playing = 0;
+                opl_song->ended = 1;
+            }
         }
         for (int i = 0; i < n * 2; i++) {
             float s = mixbuf[i];
@@ -658,6 +490,9 @@ static void song_close(Song *s)
         w16_post(s->notify, MM_MCINOTIFY, MCI_NOTIFY_ABORTED, s->id);
     s->playing = 0;
     tml_free(s->song);
+    SDL_free(s->mid);
+    if (opl_song == s)
+        opl_song = NULL;
     memset(s, 0, sizeof *s);
 }
 
@@ -701,7 +536,10 @@ DWORD mciSendString(LPCSTR cmd, LPSTR ret, UINT retsize, HWND notify)
         char path[1100];
         if (!s) {
             result = MCIERR_INVALID_DEVICE_NAME;
-        } else if (!w16_find_file(arg, path, sizeof path) || !(s->song = tml_load_filename(path))) {
+        } else if (!w16_find_file(arg, path, sizeof path) || !(s->mid = SDL_LoadFile(path, &s->midsize))
+                   || !(s->song = tml_load_memory(s->mid, (int)s->midsize))) {
+            SDL_free(s->mid);
+            s->mid = NULL;
             result = MCIERR_FILE_NOT_FOUND;
             plat_log("music: cannot open %s", arg);
         } else {
@@ -738,14 +576,21 @@ DWORD mciSendString(LPCSTR cmd, LPSTR ret, UINT retsize, HWND notify)
                     from = atoi(w);
             if (s->playing && s->notify)
                 w16_post(s->notify, MM_MCINOTIFY, MCI_NOTIFY_SUPERSEDED, s->id);
-            if (from >= 0 || !s->at) {
+            int restart = from >= 0 || (sf ? !s->at : opl && (opl_song != s || opl_at_end(opl)));
+            if (restart) {
                 s->at = s->song;
                 s->ms = from > 0 ? from : 0;
                 synth_all_off();
-                if (!sf)
-                    syn_reset();
-                else
+                if (sf) {
                     tsf_reset(sf);
+                    tsf_channel_set_bank_preset(sf, 9, 128, 0);
+                } else if (opl) {
+                    /* the player has no seek; "from" is always 0 in the game */
+                    if (opl_song == s)
+                        opl_rewind(opl);
+                    else if (opl_load(opl, s->mid, s->midsize))
+                        opl_song = s;
+                }
             }
             s->playing = 1;
             s->ended = 0;
@@ -816,7 +661,8 @@ static void load_soundfont(void)
         }
         plat_log("music: cannot load SoundFont %s", path);
     }
-    plat_log("music: built-in synthesizer (put a .sf2 SoundFont next to the game for better music)");
+    opl = opl_new(RATE);
+    plat_log(opl ? "music: OPL3 FM synthesis with the DMXOPL instruments" : "music: cannot set up the OPL3 player");
 }
 
 void sound_configure(const SoundSettings *s)
@@ -828,7 +674,6 @@ void sound_configure(const SoundSettings *s)
 
 void w16_sound_init(void)
 {
-    syn_reset();
     load_soundfont();
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         plat_log("sound: %s", SDL_GetError());
@@ -855,4 +700,6 @@ void w16_sound_quit(void)
     if (dev)
         SDL_CloseAudioDevice(dev);
     dev = 0;
+    opl_free(opl);
+    opl = NULL;
 }

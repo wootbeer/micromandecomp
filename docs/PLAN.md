@@ -29,8 +29,8 @@ and the original behaviour stays the default.
 - input: `GetAsyncKeyState` from the keyboard and gamepads (SDL GameController), touch later
 - timers: GTIMER and `SetTimer` from a fixed-step clock
 - sound: the WAVE resources and MICRO1.WAV through a small mixer (WaveMix's job)
-- music: the MIDI files through a software synth (a General MIDI SoundFont, with a built-in FM
-  fallback so it plays with nothing extra)
+- music: the MIDI files on an emulated OPL3 FM chip with a General MIDI bank, both built in (ymfm,
+  ymfmidi, DMXOPL), or through a SoundFont if the player adds one
 - the menu and the dialogs: drawn in the game's window by the port, from the EXE's own resources,
   usable with a gamepad
 - settings in `micro1.ini` (the original's keys) plus the port's own section; saves in `MICRO1.GSF`,

@@ -103,6 +103,7 @@ static int is_window(HWND h)
 static MSG queue[QSIZE];
 static int qhead, qcount;
 static int quit_posted, quit_code;
+static int close_posted;        /* the player asked to quit: WM_CLOSE went to the main window */
 static int paint_pending;
 
 typedef struct {
@@ -219,13 +220,23 @@ void TIMER_DONE(void) { gtimer.used = 0; }
 
 DWORD GetTickCount(void) { return plat_ticks(); }
 
+/* The window was closed (or the system asked to quit): WM_CLOSE goes to the main window once, even
+ * from a dialog's loop, as the game's WM_CLOSE frees everything and cannot run twice. */
+static void post_close(void)
+{
+    if (main_win && !quit_posted && !close_posted) {
+        close_posted = 1;
+        w16_post((HWND)main_win, WM_CLOSE, 0, 0);
+    }
+}
+
 /* One message, waiting for it if there is none: queued messages first, then WM_PAINT, then timers,
  * as Windows orders them. */
 static void next_message(MSG *msg)
 {
     for (;;) {
-        if (!plat_pump() && main_win && !quit_posted)
-            w16_post((HWND)main_win, WM_CLOSE, 0, 0);
+        if (!plat_pump())
+            post_close();
         w16_music_poll();
         uint32_t wait = run_timers();
         if (qcount) {
@@ -269,8 +280,8 @@ void w16_pump_once(void)
 {
     MSG m;
     if (qcount == 0 && !paint_pending) {
-        if (!plat_pump() && main_win)
-            w16_post((HWND)main_win, WM_CLOSE, 0, 0);
+        if (!plat_pump())
+            post_close();
         w16_music_poll();
         run_timers();
         if (qcount == 0) {
