@@ -448,9 +448,9 @@ Globals
 | `f08` | `frame` | <-> sprite f0e: frame, 1-based |
 | `f0a` | `width` | <-> sprite f10: width (halved to find the left) |
 | `f0c` | `height` | <-> sprite f12: height |
-| `f0e` | `f0e` | <-> sprite f14 (unknown) |
+| `f0e` | `f0e` | <-> sprite f14: unused (0 in all 180 objects of MICRO1.RMP; only copied by WAP_SpawnObject/WAP_StoreObject) |
 | `f10` | `wait` | <-> sprite f16: frames before its behaviour runs again |
-| `f12` | `f12` | <-> sprite f1a (unknown) |
+| `f12` | `f12` | <-> sprite f1a: unused (0 in all 180 objects of MICRO1.RMP; only copied) |
 | `f14` | `sprite_flags` | <-> sprite f1c: flags (1 remove, 0x10 can't be hurt, 0x40 platform, 0x80 reflects shots ...) |
 | `f16` | `draw_flags` | <-> sprite f1e: draw flags (1 uncompressed, 2 vflip, 4 hflip, 0x20 hidden ...) |
 | `f18` | `f18` | <-> sprite f22: per-behaviour parameter |

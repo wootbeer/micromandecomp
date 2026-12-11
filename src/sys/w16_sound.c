@@ -9,6 +9,7 @@
 #include "sound.h"
 #include "opl_music.h"
 #include "hostfs.h"
+#include "state.h"
 
 #include <SDL.h>
 #include <ctype.h>
@@ -716,4 +717,71 @@ void w16_sound_quit(void)
     dev = 0;
     opl_free(opl);
     opl = NULL;
+}
+
+/* --- save states (state.c) --------------------------------------------------------------------
+ * Which songs are open and playing. Put back only if that differs from now (so rewinding doesn't
+ * restart the music every tick); the song then starts again from its beginning. */
+
+typedef struct {
+    int32_t open, playing, notify;
+    char alias[32];
+    char file[64];
+} SavedSong;
+
+static void saved_songs(SavedSong out[NSONGS])
+{
+    memset(out, 0, sizeof(SavedSong) * NSONGS);
+    lock();
+    for (int i = 0; i < NSONGS; i++) {
+        const Song *s = &songs[i];
+        if (!s->open)
+            continue;
+        out[i].open = 1;
+        out[i].playing = s->playing || s->ended;
+        out[i].notify = s->notify != NULL;
+        memcpy(out[i].alias, s->alias, sizeof out[i].alias);
+        memcpy(out[i].file, s->file, sizeof out[i].file);
+    }
+    unlock();
+}
+
+void w16_music_state_save(StateOut *o)
+{
+    SavedSong ss[NSONGS];
+    saved_songs(ss);
+    state_put(o, ss, sizeof ss);
+}
+
+void w16_music_state_load(StateIn *in)
+{
+    SavedSong want[NSONGS], now[NSONGS];
+    state_get(in, want, sizeof want);
+    if (in->bad || in->dry)
+        return;
+    saved_songs(now);
+    if (!memcmp(want, now, sizeof want))
+        return;
+    /* closed quietly: no notification for the game, which didn't stop them */
+    lock();
+    for (int i = 0; i < NSONGS; i++) {
+        songs[i].notify = NULL;
+        if (songs[i].open)
+            song_close(&songs[i]);
+    }
+    synth_all_off();
+    unlock();
+    for (int i = 0; i < NSONGS; i++) {
+        if (!want[i].open)
+            continue;
+        want[i].alias[sizeof want[i].alias - 1] = 0;
+        want[i].file[sizeof want[i].file - 1] = 0;
+        char cmd[160];
+        snprintf(cmd, sizeof cmd, "open %s type sequencer alias %s", want[i].file, want[i].alias);
+        mciSendString(cmd, NULL, 0, NULL);
+        if (want[i].playing) {
+            snprintf(cmd, sizeof cmd, "play %s from 0%s", want[i].alias, want[i].notify ? " notify" : "");
+            mciSendString(cmd, NULL, 0, want[i].notify ? (HWND)w16_main_window() : NULL);
+        }
+    }
 }

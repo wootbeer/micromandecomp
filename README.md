@@ -3,7 +3,7 @@ MicroMan Decomp
 
 A decompile of **The Adventures of MicroMan, Adventure 1: Crazy Computers** (Brian L. Goble, 1993-1995,
 Windows 3.1) into readable C, and a port of it to modern systems: Windows 10/11, Linux, the Steam Deck,
-and later Android.
+and Android.
 
 This is an unofficial fan project, not affiliated with the author. No game files are included.
 You need your own copy of the game to play.
@@ -24,7 +24,8 @@ menus, dialogs, saves, sound effects and music. See [docs/PLAN.md](docs/PLAN.md)
 | Names for functions, globals and fields | [docs/NAMES.md](docs/NAMES.md) | done, a few unknown |
 | Windows 3.1 layer on SDL2 | `src/sys/` | done |
 | Windows, Linux, Steam Deck builds | `CMakeLists.txt` | done |
-| Android | | planned |
+| Android | `android/` | done |
+| Modern features: remapping, save states, rewind, fast-forward, screen effects | `src/sys/` | done |
 
 The C keeps the original's structure: one C function for each function of the EXE, in the same order,
 each marked with its address (`/* 1:179A */`), and the structures note each field's offset in the
@@ -84,17 +85,21 @@ microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game
 
 | | Keyboard | Gamepad |
 |---|---|---|
-| Move, climb | arrow keys | d-pad, left stick |
-| Jump | Space | A, left shoulder, left trigger |
-| Fire | Insert or Z | B, X, right shoulder, right trigger |
-| Pause | Ctrl+P | Start |
-| Menu bar | F10, Esc or right-click | Back / Select (View on the Deck) |
+| Move, climb | arrow keys, numeric keypad | d-pad, left stick |
+| Jump | Space | A, LB |
+| Fire | Insert, Z, keypad 0 | B, X, RB |
+| Pause | P, Pause, Ctrl+P | Start |
+| Menu bar | F10, Esc or right-click | Back / Select (View on the Deck), Guide |
+| Fast-forward (hold) | F | RT |
+| Rewind (hold) | R | LT |
+| Quick save, quick load | F5, F7 | R3, L3 (stick clicks) |
 | Full screen | F11 or Alt+Enter | |
 | Port settings | F9, or Display > Port Settings | Back, then Display > Port Settings |
 
-On a touch screen (Android, or any touch screen once you touch it) there is a d-pad at the bottom
-left (or touch anywhere on the left half), jump and fire at the bottom right, and the menu at the
-top right; in menus and dialogs you tap. Android's Back is Esc.
+All but the last three can be changed in Port Settings (the Keyboard and Gamepad pages: two keys or
+buttons for each). On a touch screen (Android, or any touch screen once you touch it) there is a d-pad
+at the bottom left (or touch anywhere on the left half), jump and fire at the bottom right, and the
+menu at the top right; in menus and dialogs you tap. Android's Back is Esc.
 
 The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
 the gamepad's d-pad moves, A chooses and B cancels.
@@ -104,12 +109,33 @@ controls, and the hundreds in SDL's list) can be plugged in or out while playing
 lets go of its buttons. For one SDL doesn't know, put a `gamecontrollerdb.txt`
 ([community list](https://github.com/mdqinc/SDL_GameControllerDB)) with the game files, or set
 `SDL_GAMECONTROLLERCONFIG`. Until then a joystick without a known layout still works: its hat or
-first stick moves, buttons 1 and 4 (counting from 1) jump, 2 and 3 fire, 5 and 6 are the shoulders, and the others
-open the menu.
+first stick moves, buttons 1 and 4 (counting from 1) jump, 2 and 3 fire, 5 and 6 are the shoulders,
+and the others open the menu.
 
-Port Settings sets the display (window or full screen), the picture size (fit the window, whole
-multiples, or fill it), sharp or smooth pixels, and the volume of everything, the music and the
-effects. Up and down pick a row, left and right change it; the game waits meanwhile.
+**Port Settings** (F9) has five pages; Tab, or RB and LB, changes page.
+
+- Display: window or full screen; the picture's size (fit the window, whole multiples, or fill it);
+  sharp or smooth pixels; a screen effect (scanlines, a CRT's stripes and dark corners, an LCD's
+  grid); and what fills the sides of a screen wider than the picture (black, or the picture blurred).
+  The game's rooms are one screen each, the size of its window, so there is no more of a room to
+  show on a wide screen.
+- Sound: the volume of everything, the music and the effects.
+- Game: fast-forward speed (2x to 8x), rewind on or off, and the original's cheat keys.
+- Keyboard and Gamepad: what each key and button does. Enter (or A) on a box waits for the key or
+  button to put there; Backspace clears it.
+
+**Save states**: quick save (F5) keeps the whole game as it is, anywhere, and quick load (F7) puts
+it back, also after the program has been closed: the state is in `micro1.st0` next to the saves.
+A state file only loads in the same build of the program it was saved with. The game's own Save,
+on the save disks, is separate and stays as it was. (In the 32-bit Android build, quick saves last
+until the app is closed.)
+
+**Rewind**: hold R (or LT) to go back in time, up to 30 seconds, then let go to play on from there.
+**Fast-forward**: hold F (or RT). The game's own speed setting (Game > Set Speed) is unchanged; the
+game runs at the original's 18 frames a second, as its animation and timing are made for it.
+
+**Cheat keys**: the original's cheat mode, whose code is in the game though nothing in it turns it
+on. With it on, while playing: 1 to 5 give the five power-ups, 6 full energy.
 
 Music: the songs are General MIDI files. The port plays them on an emulated OPL3, the Yamaha FM chip
 of the Sound Blaster 16 and most sound cards of 1993, with the DMXOPL instrument bank. Both are built

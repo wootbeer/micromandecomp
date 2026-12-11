@@ -70,7 +70,8 @@ set(GAME_SOURCES
 	src/game/H_wndproc.c
 	src/game/I_player.c
 	src/game/crt.c
-	src/game/data.c)
+	src/game/data.c
+	src/game/state_vars.c)
 
 # Windows 3.1 on SDL2: memory, files, resources, windows, messages, GDI, sound, MIDI
 set(SYS_SOURCES
@@ -78,6 +79,8 @@ set(SYS_SOURCES
 	src/sys/w16_user.c
 	src/sys/w16_sound.c
 	src/sys/hostfs.c
+	src/sys/input.c
+	src/sys/state.c
 	src/sys/ui.c
 	src/sys/platform.c)
 

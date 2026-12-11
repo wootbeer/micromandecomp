@@ -111,3 +111,5 @@ jobs:
           python-version: '3.x'
       - name: The decomp tools compile (running them needs the game files)
         run: python -m py_compile decomp/tools/*.py tools/*.py
+      - name: The save states' list of the game's variables matches data.c
+        run: python tools/gen_state_vars.py --check

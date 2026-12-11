@@ -5,6 +5,8 @@
 #include "sound.h"
 #include "ui.h"
 #include "hostfs.h"
+#include "input.h"
+#include "state.h"
 
 #include <SDL.h>
 #include <stdarg.h>
@@ -31,8 +33,15 @@ static struct {
     int fullscreen;
     int scale;                  /* 0 keep aspect, 1 whole multiples, 2 stretch */
     int smooth;
+    int effect;                 /* screen effect: FX_NONE ... */
+    int widescreen;
+    int ff_speed;               /* fast-forward: times the normal speed */
+    int rewind;                 /* keep the last seconds for rewinding */
+    int cheats;                 /* the original's cheat keys 1 to 6 */
     SoundSettings sound;
-} cfg = {0, 0, 0, {100, 100, 100, ""}};
+} cfg = {0, 0, 0, 0, 0, 3, 1, 0, {100, 100, 100, ""}};
+
+enum { FX_NONE, FX_SCANLINES, FX_CRT, FX_LCD, FX_COUNT };
 
 /* --- log -------------------------------------------------------------------------------------- */
 
@@ -85,15 +94,26 @@ static void ini_put_int(const char *key, int v)
     w16_ini_set(port_ini, "Port", key, buf);
 }
 
+static int clampi(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
 static void load_settings(void)
 {
     cfg.fullscreen = ini_int("Fullscreen", cfg.fullscreen);
-    cfg.scale = ini_int("Scale", cfg.scale);
+    cfg.scale = clampi(ini_int("Scale", cfg.scale), 0, 2);
     cfg.smooth = ini_int("Smooth", cfg.smooth);
-    cfg.sound.master = ini_int("Volume", 100);
-    cfg.sound.music = ini_int("MusicVolume", 100);
-    cfg.sound.effects = ini_int("EffectsVolume", 100);
+    cfg.effect = clampi(ini_int("ScreenEffect", cfg.effect), 0, FX_COUNT - 1);
+    cfg.widescreen = ini_int("Widescreen", cfg.widescreen);
+    cfg.ff_speed = clampi(ini_int("FastForward", cfg.ff_speed), 2, 8);
+    cfg.rewind = ini_int("Rewind", cfg.rewind);
+    cfg.cheats = ini_int("CheatKeys", cfg.cheats);
+    cfg.sound.master = clampi(ini_int("Volume", 100), 0, 100);
+    cfg.sound.music = clampi(ini_int("MusicVolume", 100), 0, 100);
+    cfg.sound.effects = clampi(ini_int("EffectsVolume", 100), 0, 100);
     w16_ini_get(port_ini, "Port", "SoundFont", cfg.sound.soundfont, sizeof cfg.sound.soundfont);
+    input_load(port_ini);
 }
 
 static void save_settings(void)
@@ -101,38 +121,151 @@ static void save_settings(void)
     ini_put_int("Fullscreen", cfg.fullscreen);
     ini_put_int("Scale", cfg.scale);
     ini_put_int("Smooth", cfg.smooth);
+    ini_put_int("ScreenEffect", cfg.effect);
+    ini_put_int("Widescreen", cfg.widescreen);
+    ini_put_int("FastForward", cfg.ff_speed);
+    ini_put_int("Rewind", cfg.rewind);
+    ini_put_int("CheatKeys", cfg.cheats);
     ini_put_int("Volume", cfg.sound.master);
     ini_put_int("MusicVolume", cfg.sound.music);
     ini_put_int("EffectsVolume", cfg.sound.effects);
+    input_save(port_ini);
 }
 
 /* --- the settings panel's rows (ui.c draws it) ----------------------------------------------- */
 
 static void apply_display(void);
+static void apply_game_settings(void);
+static void apply_speed(void);
 
-enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_VOLUME, SET_MUSIC_VOL, SET_EFFECTS_VOL, SET_MUSIC,
+/* the rows: a setting, an action's keys or gamepad buttons, or a reset */
+enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_EFFECT, SET_WIDESCREEN,
+       SET_VOLUME, SET_MUSIC_VOL, SET_EFFECTS_VOL, SET_MUSIC,
+       SET_FF, SET_REWIND, SET_CHEATS,
+       SET_KEYS, SET_KEYS_RESET = SET_KEYS + ACT_COUNT,
+       SET_PAD, SET_PAD_RESET = SET_PAD + ACT_COUNT,
        SET_COUNT };
 
+enum { PAGE_DISPLAY, PAGE_SOUND, PAGE_GAME, PAGE_KEYBOARD, PAGE_GAMEPAD, PAGE_COUNT };
+
+static int row_page(int i)
+{
+    if (i <= SET_WIDESCREEN)
+        return PAGE_DISPLAY;
+    if (i <= SET_MUSIC)
+        return PAGE_SOUND;
+    if (i <= SET_CHEATS)
+        return PAGE_GAME;
+    if (i <= SET_KEYS_RESET)
+        return PAGE_KEYBOARD;
+    return PAGE_GAMEPAD;
+}
+
+int plat_page_count(void) { return PAGE_COUNT; }
+
+const char *plat_page_name(int p)
+{
+    static const char *names[PAGE_COUNT] = {"Display", "Sound", "Game", "Keyboard", "Gamepad"};
+    return p >= 0 && p < PAGE_COUNT ? names[p] : "";
+}
+
 int plat_setting_count(void) { return SET_COUNT; }
+int plat_setting_page(int i) { return row_page(i); }
+
+/* the action and device of a binding row, or -1 */
+static int row_binding(int i, int *dev)
+{
+    if (i >= SET_KEYS && i < SET_KEYS + ACT_COUNT) {
+        *dev = DEV_KEYBOARD;
+        return i - SET_KEYS;
+    }
+    if (i >= SET_PAD && i < SET_PAD + ACT_COUNT) {
+        *dev = DEV_PAD;
+        return i - SET_PAD;
+    }
+    return -1;
+}
 
 const char *plat_setting_name(int i)
 {
-    static const char *names[SET_COUNT] = {"Display", "Picture size", "Picture filter", "Volume",
-                                           "Music volume", "Effects volume", "Music played by"};
-    return i >= 0 && i < SET_COUNT ? names[i] : "";
+    static const char *names[] = {"Display", "Picture size", "Picture filter", "Screen effect",
+                                  "Sides of a wide screen", "Volume", "Music volume", "Effects volume",
+                                  "Music played by", "Fast-forward speed", "Rewind",
+                                  "Cheat keys (1 to 6)"};
+    int dev, act = row_binding(i, &dev);
+    if (act >= 0)
+        return input_action_name(act);
+    if (i == SET_KEYS_RESET || i == SET_PAD_RESET)
+        return "Reset to the defaults";
+    return i >= 0 && i <= SET_CHEATS ? names[i] : "";
+}
+
+/* the binding being set: the next key or button goes there */
+static struct {
+    int row, slot;
+    uint32_t since;
+} capture = {-1, 0, 0};
+
+int plat_setting_slots(int i)
+{
+    int dev;
+    return row_binding(i, &dev) >= 0 ? BIND_SLOTS : 0;
+}
+
+int plat_setting_capturing(int i)
+{
+    return capture.row == i ? capture.slot : -1;
+}
+
+void plat_setting_slot_value(int i, int slot, char *buf, size_t size)
+{
+    int dev, act = row_binding(i, &dev);
+    if (act < 0) {
+        buf[0] = 0;
+        return;
+    }
+    if (capture.row == i && capture.slot == slot) {
+        snprintf(buf, size, dev == DEV_KEYBOARD ? "press a key" : "press a button");
+        return;
+    }
+    input_code_name(dev, input_binding(dev, act, slot), buf, size);
+}
+
+void plat_setting_bind(int i, int slot)
+{
+    int dev;
+    if (row_binding(i, &dev) < 0)
+        return;
+    capture.row = i;
+    capture.slot = slot;
+    capture.since = SDL_GetTicks();
+}
+
+void plat_setting_clear(int i, int slot)
+{
+    int dev, act = row_binding(i, &dev);
+    if (act >= 0)
+        input_bind(dev, act, slot, BIND_NONE);
 }
 
 void plat_setting_value(int i, char *buf, size_t size)
 {
     static const char *picture[] = {"Fit the window", "Whole multiples", "Fill the window"};
+    static const char *effects[FX_COUNT] = {"None", "Scanlines", "CRT", "LCD grid"};
     switch (i) {
     case SET_DISPLAY: snprintf(buf, size, "%s", cfg.fullscreen ? "Full screen" : "Window"); break;
     case SET_PICTURE: snprintf(buf, size, "%s", picture[cfg.scale >= 0 && cfg.scale < 3 ? cfg.scale : 0]); break;
     case SET_FILTER: snprintf(buf, size, "%s", cfg.smooth ? "Smooth" : "Sharp pixels"); break;
+    case SET_EFFECT: snprintf(buf, size, "%s", effects[cfg.effect]); break;
+    case SET_WIDESCREEN: snprintf(buf, size, "%s", cfg.widescreen ? "Blurred picture" : "Black"); break;
     case SET_VOLUME: snprintf(buf, size, "%d%%", cfg.sound.master); break;
     case SET_MUSIC_VOL: snprintf(buf, size, "%d%%", cfg.sound.music); break;
     case SET_EFFECTS_VOL: snprintf(buf, size, "%d%%", cfg.sound.effects); break;
     case SET_MUSIC: snprintf(buf, size, "%s", sound_music_name()); break;
+    case SET_FF: snprintf(buf, size, "%dx", cfg.ff_speed); break;
+    case SET_REWIND: snprintf(buf, size, "%s", cfg.rewind ? "On (the last 30 s)" : "Off"); break;
+    case SET_CHEATS: snprintf(buf, size, "%s", cfg.cheats ? "On" : "Off"); break;
+    case SET_KEYS_RESET: case SET_PAD_RESET: snprintf(buf, size, "Enter"); break;
     default: buf[0] = 0;
     }
 }
@@ -143,7 +276,7 @@ int plat_setting_editable(int i)
     if (i == SET_DISPLAY)
         return 0;               /* always full screen */
 #endif
-    return i >= 0 && i < SET_MUSIC;
+    return i >= 0 && i < SET_COUNT && i != SET_MUSIC;
 }
 
 static int step_volume(int v, int dir)
@@ -154,6 +287,9 @@ static int step_volume(int v, int dir)
 
 void plat_setting_change(int i, int dir)
 {
+    int dev;
+    if (row_binding(i, &dev) >= 0)
+        return;                 /* a binding: plat_setting_bind */
     switch (i) {
     case SET_DISPLAY:
         cfg.fullscreen = !cfg.fullscreen;
@@ -161,15 +297,37 @@ void plat_setting_change(int i, int dir)
         break;
     case SET_PICTURE: cfg.scale = (cfg.scale + 3 + dir) % 3; break;
     case SET_FILTER: cfg.smooth = !cfg.smooth; break;
+    case SET_EFFECT: cfg.effect = (cfg.effect + FX_COUNT + dir) % FX_COUNT; break;
+    case SET_WIDESCREEN: cfg.widescreen = !cfg.widescreen; break;
     case SET_VOLUME: cfg.sound.master = step_volume(cfg.sound.master, dir); break;
     case SET_MUSIC_VOL: cfg.sound.music = step_volume(cfg.sound.music, dir); break;
     case SET_EFFECTS_VOL: cfg.sound.effects = step_volume(cfg.sound.effects, dir); break;
+    case SET_FF: cfg.ff_speed = clampi(cfg.ff_speed + dir, 2, 8); break;
+    case SET_REWIND: cfg.rewind = !cfg.rewind; break;
+    case SET_CHEATS: cfg.cheats = !cfg.cheats; break;
+    case SET_KEYS_RESET: input_reset(DEV_KEYBOARD); break;
+    case SET_PAD_RESET: input_reset(DEV_PAD); break;
     }
     sound_configure(&cfg.sound);
+    apply_game_settings();
     w16_screen_dirty();
 }
 
-void plat_settings_save(void) { save_settings(); }
+void plat_settings_save(void)
+{
+    capture.row = -1;
+    save_settings();
+}
+
+/* the settings the game and the states use */
+extern int16_t g_cheatMode;
+
+static void apply_game_settings(void)
+{
+    g_cheatMode = (int16_t)(cfg.cheats != 0);
+    state_set_rewind(cfg.rewind);
+    apply_speed();
+}
 
 /* SteamOS's game mode, or Steam on a Steam Deck */
 static int steam_deck(void)
@@ -326,6 +484,96 @@ static void picture_rect(SDL_Rect *r, int pw, int ph)
 static void touch_draw(void);
 static void key_event(int vk, int down, int repeat);
 
+/* --- screen effects and the sides of a wide screen -------------------------------------------- */
+
+/* A pattern over the picture, multiplied in (SDL_BLENDMODE_MOD): for each of the game's pixels a
+ * few of the pattern's, stretched with it. Scanlines darken the lower half of each row; CRT adds a
+ * red, green and blue stripe for each pixel and a dark edge; LCD a thin grid between the pixels. */
+static SDL_Texture *fx_tex;
+static int fx_kind, fx_w, fx_h;
+
+static void make_effect(int kind, int cw, int ch)
+{
+    if (fx_tex)
+        SDL_DestroyTexture(fx_tex);
+    fx_tex = NULL;
+    int sx = kind == FX_SCANLINES ? 1 : 3, sy = kind == FX_SCANLINES ? 2 : 3;
+    int w = kind == FX_SCANLINES ? 1 : cw * sx, h = ch * sy;
+    uint32_t *px = malloc(sizeof *px * (size_t)w * h);
+    if (!px)
+        return;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int r = 255, g = 255, b = 255, ry = y % sy, rx = x % sx;
+            if (kind == FX_SCANLINES) {
+                if (ry == 1)
+                    r = g = b = 150;
+            } else if (kind == FX_CRT) {
+                int k = ry == 2 ? 170 : 255;            /* the gap between lines */
+                r = rx == 0 ? 255 : 205;
+                g = rx == 1 ? 255 : 205;
+                b = rx == 2 ? 255 : 205;
+                r = r * k / 255, g = g * k / 255, b = b * k / 255;
+                /* darker towards the corners */
+                float nx = (float)x / w * 2 - 1, ny = (float)y / h * 2 - 1;
+                float v = 1.0f - 0.18f * (nx * nx * nx * nx + ny * ny * ny * ny);
+                r = (int)(r * v), g = (int)(g * v), b = (int)(b * v);
+            } else {                                    /* LCD */
+                if (rx == 2 || ry == 2)
+                    r = g = b = 185;
+            }
+            px[(size_t)y * w + x] = 0xff000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+        }
+    fx_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (fx_tex) {
+        SDL_UpdateTexture(fx_tex, NULL, px, w * 4);
+        SDL_SetTextureBlendMode(fx_tex, SDL_BLENDMODE_MOD);
+        SDL_SetTextureScaleMode(fx_tex, SDL_ScaleModeLinear);
+    }
+    free(px);
+    fx_kind = kind;
+    fx_w = cw;
+    fx_h = ch;
+}
+
+static void draw_effect(const SDL_Rect *r, int cw, int ch)
+{
+    if (!fx_tex || fx_kind != cfg.effect || fx_w != cw || fx_h != ch)
+        make_effect(cfg.effect, cw, ch);
+    if (fx_tex)
+        SDL_RenderCopy(renderer, fx_tex, NULL, r);
+}
+
+/* The sides of a screen wider than the picture: the picture itself, blurred (drawn into a small
+ * texture, then stretched) and darkened, instead of black. */
+static SDL_Texture *blur_tex;
+
+static void draw_sides(const SDL_Rect *r)
+{
+    int ww, wh;
+    SDL_GetRendererOutputSize(renderer, &ww, &wh);
+    if (r->w >= ww && r->h >= wh)
+        return;
+    if (!blur_tex) {
+        blur_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 24, 16);
+        if (blur_tex)
+            SDL_SetTextureScaleMode(blur_tex, SDL_ScaleModeLinear);
+    }
+    SDL_SetTextureScaleMode(game_tex, SDL_ScaleModeLinear);
+    if (blur_tex && SDL_SetRenderTarget(renderer, blur_tex) == 0) {
+        SDL_RenderCopy(renderer, game_tex, NULL, NULL);
+        SDL_SetRenderTarget(renderer, NULL);
+        SDL_RenderCopy(renderer, blur_tex, NULL, NULL);
+    } else {
+        SDL_RenderCopy(renderer, game_tex, NULL, NULL);     /* no render targets: just stretched */
+    }
+    SDL_SetTextureScaleMode(game_tex, cfg.smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 150);
+    SDL_RenderFillRect(renderer, NULL);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+}
+
 /* what the window shows, as drawn (for test scripts: the next frame, before it is presented) */
 static char pending_shot[512];
 
@@ -374,7 +622,11 @@ void plat_present(void)
     SDL_RenderClear(renderer);
     SDL_Rect r;
     picture_rect(&r, cw, ch);
+    if (cfg.widescreen)
+        draw_sides(&r);
     SDL_RenderCopy(renderer, game_tex, NULL, &r);
+    if (cfg.effect)
+        draw_effect(&r, cw, ch);
     if (ui_render(ui_pixels)) {
         SDL_UpdateTexture(ui_tex, NULL, ui_pixels, UI_W * 4);
         SDL_Rect u;
@@ -598,7 +850,8 @@ void plat_text_input(int on)
  * MICROMAN_SCRIPT names a file of lines "ms action": at ms milliseconds after the start, do the
  * action: "shot FILE.bmp" (the window's picture), "key VK" / "keydown VK" / "keyup VK" (a number or
  * a letter), "cmd ID" (a menu command), "finger down|move|up ID X Y" (a touch, X and Y
- * from 0 to 1), "pad ..." (a virtual gamepad, below), "quit". For checking the port against the original. */
+ * from 0 to 1), "press NAME" / "release NAME" (a key by SDL's name, as the keyboard sends it),
+ * "pad ..." (a virtual gamepad, below), "size W H" (the window's), "quit". For checking the port against the original. */
 
 typedef struct {
     uint32_t at;
@@ -714,6 +967,23 @@ static void script_run(void)
         }
         else if (!strcmp(st->action, "pad"))
             script_pad(st->arg);
+        else if (!strcmp(st->action, "size")) {
+            int w = 0, h = 0;
+            if (sscanf(st->arg, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {
+                SDL_SetWindowSize(window, w, h);
+                w16_screen_dirty();
+            }
+        }
+        else if (!strcmp(st->action, "press") || !strcmp(st->action, "release")) {
+            /* a key as the keyboard sends it (SDL's name: "Space", "F5", "Left"), bindings and all */
+            SDL_Event k;
+            SDL_zero(k);
+            k.type = st->action[0] == 'p' ? SDL_KEYDOWN : SDL_KEYUP;
+            k.key.state = st->action[0] == 'p' ? SDL_PRESSED : SDL_RELEASED;
+            k.key.keysym.scancode = SDL_GetScancodeFromName(st->arg);
+            k.key.keysym.sym = SDL_GetKeyFromScancode(k.key.keysym.scancode);
+            SDL_PushEvent(&k);
+        }
         else if (!strcmp(st->action, "quit"))
             quit_requested = 1;
     }
@@ -783,15 +1053,159 @@ static void key_event(int vk, int down, int repeat)
     w16_key(vk, down);
 }
 
+/* --- actions: what a bound key or button does while playing --------------------------------- */
+
+static int ff_holds, rewind_holds;
+static uint8_t vk_count[256];   /* how many keys and buttons hold each key down (d-pad and stick) */
+
+/* a key the game reads, held by any number of keys and buttons at once */
+static void hold_vk(int vk, int down)
+{
+    if (vk <= 0 || vk >= 256)
+        return;
+    if (down) {
+        if (vk_count[vk]++ == 0)
+            key_event(vk, 1, 0);
+    } else if (vk_count[vk] && --vk_count[vk] == 0) {
+        key_event(vk, 0, 0);
+    }
+}
+
+/* the menu (the Menu action, Back, Guide): opens it in the game, leaves it in a menu */
+static void open_or_leave_menu(void)
+{
+    if (!ui_active())
+        ui_open_menu();
+    else
+        key_event(VK_ESCAPE, 1, 0), key_event(VK_ESCAPE, 0, 0);
+}
+
+static void apply_speed(void)
+{
+    state_set_speed(ff_holds > 0 ? cfg.ff_speed * 100 : 100);
+}
+
+static void action(int act, int down)
+{
+    int vk = input_action_vk(act);
+    if (vk) {
+        hold_vk(vk, down);
+        return;
+    }
+    switch (act) {
+    case ACT_PAUSE:
+        if (down && w16_main_window())
+            w16_post((HWND)w16_main_window(), WM_COMMAND, 806, 0);   /* Game, Pause */
+        break;
+    case ACT_MENU:
+        if (down)
+            open_or_leave_menu();
+        break;
+    case ACT_FAST:
+        ff_holds = down ? ff_holds + 1 : ff_holds > 0 ? ff_holds - 1 : 0;
+        apply_speed();
+        break;
+    case ACT_REWIND:
+        rewind_holds = down ? rewind_holds + 1 : rewind_holds > 0 ? rewind_holds - 1 : 0;
+        state_rewinding(rewind_holds > 0);
+        break;
+    case ACT_QSAVE:
+        if (down)
+            state_request_save(0);
+        break;
+    case ACT_QLOAD:
+        if (down)
+            state_request_load(0);
+        break;
+    }
+}
+
+/* what a key or button pressed: a key (1 to 255) or an action (HELD_ACT + action) */
+#define HELD_ACT 0x100
+
+static void held_press(int what)
+{
+    if (what >= HELD_ACT)
+        action(what - HELD_ACT, 1);
+    else
+        hold_vk(what, 1);
+}
+
+static void held_release(int what)
+{
+    if (what >= HELD_ACT)
+        action(what - HELD_ACT, 0);
+    else
+        hold_vk(what, 0);
+}
+
+/* --- the keyboard ----------------------------------------------------------------------------- */
+
+static uint16_t key_held[SDL_NUM_SCANCODES];   /* what each key pressed (HELD_ACT + action, or a key) */
+
+/* the keys the original reads while playing: moved to other keys, they do nothing here */
+static int game_vk(int vk)
+{
+    return vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_SPACE ||
+           vk == VK_INSERT || vk == 'Z';
+}
+
+static int modifier_held(SDL_Keymod mod, SDL_Keymod which, SDL_Scancode l, SDL_Scancode r)
+{
+    /* Ctrl or Alt bound to an action (Ctrl to fire, say) is not a modifier */
+    return (mod & which) && input_action_of(DEV_KEYBOARD, l) < 0 && input_action_of(DEV_KEYBOARD, r) < 0;
+}
+
+static void keyboard_event(const SDL_KeyboardEvent *k)
+{
+    SDL_Scancode sc = k->keysym.scancode;
+    if ((unsigned)sc >= SDL_NUM_SCANCODES)
+        return;
+    if (k->type == SDL_KEYUP) {
+        uint16_t h = key_held[sc];
+        key_held[sc] = 0;
+        if (h >= HELD_ACT)
+            action(h - HELD_ACT, 0);
+        else if (h)
+            key_event(h, 0, 0);
+        return;
+    }
+    if (k->repeat) {
+        if (key_held[sc] && key_held[sc] < HELD_ACT)
+            key_event(key_held[sc], 1, 1);
+        return;
+    }
+    if (key_held[sc])
+        return;
+    int vk = vk_of(sc);
+    if (!ui_active() && !modifier_held(k->keysym.mod, KMOD_CTRL, SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL) &&
+        !modifier_held(k->keysym.mod, KMOD_ALT, SDL_SCANCODE_LALT, SDL_SCANCODE_RALT)) {
+        int act = input_action_of(DEV_KEYBOARD, sc);
+        if (act >= 0) {
+            key_held[sc] = (uint16_t)(HELD_ACT + act);
+            action(act, 1);
+            return;
+        }
+        if (game_vk(vk))
+            return;
+    }
+    if (!vk)
+        return;
+    key_held[sc] = (uint16_t)vk;
+    key_event(vk, 1, 0);
+}
+
 /* --- gamepads --------------------------------------------------------------------------------
  * A gamepad SDL knows the layout of (Xbox, PlayStation, Switch, Steam Deck, the built-in controls of
- * Android handhelds such as the Retroid Pocket, AYN Odin and Anbernic): d-pad or left stick to move,
- * A or LB or LT to jump, B or X or RB or RT to fire, Back for the menu, Start to pause. In the menus
- * A is Enter and B is Esc. Any other joystick: hat or first stick to move, buttons 0 and 3 to jump,
- * 1 and 2 to fire, 4 and 5 like the shoulder buttons, the rest open the menu. Each input lets go of
- * the key it pressed (even if a menu opened meanwhile), and a gamepad that goes away lets go of all
- * of its keys. Layouts SDL doesn't know can be added in gamecontrollerdb.txt (in the game folder
- * or the save folder) or $SDL_GAMECONTROLLERCONFIG. */
+ * Android handhelds such as the Retroid Pocket, AYN Odin and Anbernic): its buttons do what the
+ * Gamepad page of Port Settings says (d-pad to move, A or LB to jump, B or RB to fire, X fires too,
+ * Start pauses, Back is the menu, RT fast-forwards, LT rewinds, R3 and L3 quick save and load); the
+ * left stick always moves and Guide always opens the menu. In the menus the d-pad and stick move,
+ * A is Enter, B is Esc, RB and LB change pages. Any other joystick: hat or first stick to move,
+ * buttons 0 and 3 to jump, 1 and 2 to fire, 4 and 5 like the shoulder buttons, the rest open the
+ * menu. Each input lets go of what it pressed (even if a menu opened meanwhile), and a gamepad that
+ * goes away lets go of all of it. Layouts SDL doesn't know can be added in gamecontrollerdb.txt (in
+ * the game folder or the save folder) or $SDL_GAMECONTROLLERCONFIG. */
 
 enum {
     IN_TRIGGER_L = SDL_CONTROLLER_BUTTON_MAX, IN_TRIGGER_R,
@@ -806,12 +1220,11 @@ typedef struct {
     SDL_GameController *gc;     /* a gamepad */
     SDL_Joystick *joy;          /* or a plain joystick */
     SDL_JoystickID id;
-    uint8_t held[IN_COUNT];     /* the key each input is holding down, 0 for none */
+    uint16_t held[IN_COUNT];    /* what each input pressed (a key or HELD_ACT + action), 0 for none */
 } Pad;
 
 #define MAX_PADS 8
 static Pad pads[MAX_PADS];
-static uint8_t pad_key_count[256];  /* how many inputs hold each key (d-pad and stick together) */
 
 static Pad *pad_find(SDL_JoystickID id)
 {
@@ -821,19 +1234,18 @@ static Pad *pad_find(SDL_JoystickID id)
     return NULL;
 }
 
-/* an input of a pad is pressed or let go: it presses vk, and lets go of what it pressed */
-static void pad_input(Pad *p, int in, int pressed, int vk)
+/* an input of a pad is pressed or let go: it presses what (a key, or HELD_ACT + an action), and
+ * lets go of what it pressed */
+static void pad_input(Pad *p, int in, int pressed, int what)
 {
-    if (pressed && !p->held[in] && vk > 0 && vk < 256) {
-        p->held[in] = (uint8_t)vk;
-        if (pad_key_count[vk]++ == 0)
-            key_event(vk, 1, 0);
+    if (pressed && !p->held[in] && what > 0) {
+        p->held[in] = (uint16_t)what;
+        held_press(what);
         touch_shown = 0;
     } else if (!pressed && p->held[in]) {
-        int k = p->held[in];
+        int w = p->held[in];
         p->held[in] = 0;
-        if (pad_key_count[k] && --pad_key_count[k] == 0)
-            key_event(k, 0, 0);
+        held_release(w);
     }
 }
 
@@ -882,50 +1294,40 @@ static void pad_remove(SDL_JoystickID id)
     memset(p, 0, sizeof *p);
 }
 
-/* the menu (Back, or a plain joystick's extra buttons): opens it in the game, leaves it in a menu */
-static void pad_menu(void)
+/* what a gamepad input does: in the menus the usual (fixed), while playing the player's bindings */
+static int pad_what(int in)
 {
-    if (!ui_active())
-        ui_open_menu();
-    else
-        key_event(VK_ESCAPE, 1, 0), key_event(VK_ESCAPE, 0, 0);
-    touch_shown = 0;
-}
-
-static int pad_vk(int button)
-{
-    int in_ui = ui_active();
-    switch (button) {
-    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return VK_LEFT;
-    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return VK_RIGHT;
-    case SDL_CONTROLLER_BUTTON_DPAD_UP: return VK_UP;
-    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return VK_DOWN;
-    case SDL_CONTROLLER_BUTTON_A: return in_ui ? VK_RETURN : VK_SPACE;
-    case SDL_CONTROLLER_BUTTON_B: return in_ui ? VK_ESCAPE : VK_INSERT;
-    case SDL_CONTROLLER_BUTTON_X: return in_ui ? VK_SPACE : VK_INSERT;
-    case SDL_CONTROLLER_BUTTON_Y: return in_ui ? VK_ESCAPE : 0;
-    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return in_ui ? VK_TAB : VK_INSERT;
-    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return in_ui ? 0 : VK_SPACE;
+    if (ui_active()) {
+        switch (in) {
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return VK_LEFT;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return VK_RIGHT;
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: return VK_UP;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return VK_DOWN;
+        case SDL_CONTROLLER_BUTTON_A: return VK_RETURN;
+        case SDL_CONTROLLER_BUTTON_B: return VK_ESCAPE;
+        case SDL_CONTROLLER_BUTTON_X: return VK_SPACE;
+        case SDL_CONTROLLER_BUTTON_Y: return VK_ESCAPE;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return VK_TAB;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return VK_PRIOR;
+        case SDL_CONTROLLER_BUTTON_BACK:
+        case SDL_CONTROLLER_BUTTON_START: return HELD_ACT + ACT_MENU;
+        }
+        return 0;
     }
-    return 0;
+    int code = in == IN_TRIGGER_L ? PAD_LT : in == IN_TRIGGER_R ? PAD_RT : in;
+    int act = input_action_of(DEV_PAD, code);
+    return act >= 0 ? HELD_ACT + act : 0;
 }
 
 static void pad_button(Pad *p, int button, int down)
 {
-    if (button == SDL_CONTROLLER_BUTTON_BACK || button == SDL_CONTROLLER_BUTTON_GUIDE ||
-        (button == SDL_CONTROLLER_BUTTON_START && ui_active())) {
+    if (button == SDL_CONTROLLER_BUTTON_GUIDE) {
         if (down)
-            pad_menu();
-        return;
-    }
-    if (button == SDL_CONTROLLER_BUTTON_START) {
-        if (down && w16_main_window())
-            w16_post((HWND)w16_main_window(), WM_COMMAND, 806, 0);   /* Game, Pause */
-        touch_shown = 0;
+            open_or_leave_menu();
         return;
     }
     if (button >= 0 && button < SDL_CONTROLLER_BUTTON_MAX)
-        pad_input(p, button, down, pad_vk(button));
+        pad_input(p, button, down, down ? pad_what(button) : 0);
 }
 
 /* a stick (or hat) axis as two inputs: neg..pos */
@@ -950,29 +1352,26 @@ static void pad_axis(Pad *p, int axis, int value)
         pad_dir(p, IN_STICK_U, VK_UP, VK_DOWN, axis_dir(value));
         break;
     case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
-        pad_input(p, IN_TRIGGER_L, value > 12000, ui_active() ? 0 : VK_SPACE);
+        pad_input(p, IN_TRIGGER_L, value > 12000, value > 12000 ? pad_what(IN_TRIGGER_L) : 0);
         break;
     case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
-        pad_input(p, IN_TRIGGER_R, value > 12000, ui_active() ? VK_RETURN : VK_INSERT);
+        pad_input(p, IN_TRIGGER_R, value > 12000, value > 12000 ? pad_what(IN_TRIGGER_R) : 0);
         break;
     }
 }
 
 static void joy_button(Pad *p, int button, int down)
 {
-    int in_ui = ui_active(), vk;
+    int in_ui = ui_active(), what;
     switch (button) {
-    case 0: case 3: vk = in_ui ? VK_RETURN : VK_SPACE; break;
-    case 1: case 2: vk = in_ui ? VK_ESCAPE : VK_INSERT; break;
-    case 4: vk = in_ui ? 0 : VK_SPACE; break;
-    case 5: vk = in_ui ? VK_TAB : VK_INSERT; break;
-    default:
-        if (down)
-            pad_menu();
-        return;
+    case 0: case 3: what = in_ui ? VK_RETURN : VK_SPACE; break;
+    case 1: case 2: what = in_ui ? VK_ESCAPE : VK_INSERT; break;
+    case 4: what = in_ui ? VK_PRIOR : VK_SPACE; break;
+    case 5: what = in_ui ? VK_TAB : VK_INSERT; break;
+    default: what = HELD_ACT + ACT_MENU; break;
     }
     if (button < IN_RAW_MAX)
-        pad_input(p, IN_RAW + button, down, vk);
+        pad_input(p, IN_RAW + button, down, what);
 }
 
 static void joy_hat(Pad *p, int value)
@@ -1036,6 +1435,55 @@ static void pad_event(const SDL_Event *e)
     }
 }
 
+/* --- setting a binding: the next key or button pressed ---------------------------------------- */
+
+/* returns 1 if the event went to the binding being set */
+static int capture_event(const SDL_Event *e)
+{
+    if (capture.row < 0)
+        return 0;
+    int dev, act = row_binding(capture.row, &dev);
+    if (act < 0 || SDL_GetTicks() - capture.since > 10000) {
+        capture.row = -1;           /* nothing pressed for 10 s */
+        return 0;
+    }
+    switch (e->type) {
+    case SDL_KEYDOWN:
+        if (e->key.repeat)
+            return 1;
+        if (e->key.keysym.scancode == SDL_SCANCODE_ESCAPE || e->key.keysym.scancode == SDL_SCANCODE_AC_BACK)
+            capture.row = -1;       /* Esc: leave it as it was */
+        else if (dev == DEV_KEYBOARD) {
+            input_bind(dev, act, capture.slot, e->key.keysym.scancode);
+            capture.row = -1;
+        }
+        return 1;
+    case SDL_KEYUP:
+        return key_held[e->key.keysym.scancode < SDL_NUM_SCANCODES ? e->key.keysym.scancode : 0] == 0;
+    case SDL_CONTROLLERBUTTONDOWN:
+        if (dev == DEV_PAD && e->cbutton.button != SDL_CONTROLLER_BUTTON_GUIDE) {
+            input_bind(dev, act, capture.slot, e->cbutton.button);
+            capture.row = -1;
+        } else if (e->cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+            capture.row = -1;
+        }
+        return 1;
+    case SDL_CONTROLLERAXISMOTION:
+        if (dev == DEV_PAD && e->caxis.value > 20000 &&
+            (e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
+            input_bind(dev, act, capture.slot,
+                       e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? PAD_LT : PAD_RT);
+            capture.row = -1;
+        }
+        return 1;
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_FINGERDOWN:
+        capture.row = -1;           /* a click or a touch elsewhere */
+        return 0;
+    }
+    return 0;
+}
+
 static void mouse_event(int x, int y, int button, int down)
 {
     if (!ui_active()) {
@@ -1058,26 +1506,29 @@ int plat_pump(void)
 {
     if (!window)
         make_window();
+    g_cheatMode = (int16_t)(cfg.cheats != 0);   /* the game clears it when it starts */
     if (script)
         script_run();
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (capture_event(&e))
+            continue;
         switch (e.type) {
         case SDL_QUIT:
             quit_requested = 1;
             break;
         case SDL_KEYDOWN:
         case SDL_KEYUP: {
-            int down = e.type == SDL_KEYDOWN;
             SDL_Keycode k = e.key.keysym.sym;
-            if (down && (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+            if (e.type == SDL_KEYDOWN &&
+                (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
                 if (!e.key.repeat)
                     toggle_fullscreen();
                 break;
             }
             if (e.key.keysym.scancode != SDL_SCANCODE_AC_BACK)
                 touch_shown = 0;
-            key_event(vk_of(e.key.keysym.scancode), down, e.key.repeat);
+            keyboard_event(&e.key);
             break;
         }
         case SDL_TEXTINPUT:
@@ -1195,6 +1646,7 @@ int main(int argc, char **argv)
     if (sf_arg)
         snprintf(cfg.sound.soundfont, sizeof cfg.sound.soundfont, "%s", sf_arg);
     sound_configure(&cfg.sound);
+    apply_game_settings();
     w16_user_init();
     w16_sound_init();
     if (!SDL_HasScreenKeyboardSupport())
@@ -1206,6 +1658,7 @@ int main(int argc, char **argv)
     int r = WinMain((HINSTANCE)(uintptr_t)1, NULL, "", SW_SHOWNORMAL);
     save_settings();
     w16_sound_quit();
+    plat_log("game memory: %u KB at most", (unsigned)(w16_arena_peak() >> 10));
     plat_log("exit %d", r);
     SDL_Quit();
     return r;

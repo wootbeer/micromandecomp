@@ -1158,18 +1158,43 @@ void ui_status_text(LPCSTR s)
 
 /* --- the port's settings panel ------------------------------------------------------------------ */
 
-/* Rows of a setting and its value; up and down pick a row (the last is Done), left and right change
- * it. Changes apply at once and are saved when the panel closes. The game is paused meanwhile, as
- * it is while its menu is open. */
-static int settings_up, settings_sel, settings_pressed = -1;
+/* Pages of settings (Tab, or RB and LB, or a click on a page's name to change page); up and down pick
+ * a row (the last is Done), left and right change it. A key or button row has two: left and right
+ * pick one, Enter (or A) waits for the key or button to put there, Backspace clears it. Changes apply
+ * at once and are saved when the panel closes. The game is paused meanwhile, as it is while its menu
+ * is open. */
+static int settings_up, settings_page, settings_sel, settings_slot, settings_pressed = -1;
 
-#define SET_ROW 26
-#define SET_W 420
+#define SET_ROW 22
+#define SET_W 460
+#define SET_TOP 57              /* the first row, below the caption and the page names */
+#define SET_VX 200              /* where the values start */
+
+/* the rows of the page: their numbers in rows[], how many */
+static int page_rows(int page, int *rows, int max)
+{
+    int n = 0;
+    for (int i = 0; i < plat_setting_count() && n < max; i++)
+        if (plat_setting_page(i) == page)
+            rows[n++] = i;
+    return n;
+}
+
+static int max_page_rows(void)
+{
+    int rows[64], most = 0;
+    for (int p = 0; p < plat_page_count(); p++) {
+        int n = page_rows(p, rows, 64);
+        if (n > most)
+            most = n;
+    }
+    return most;
+}
 
 static void settings_rect(int *x, int *y, int *w, int *h)
 {
     *w = SET_W;
-    *h = 21 + 12 + plat_setting_count() * SET_ROW + 12 + 30 + 12;
+    *h = SET_TOP + max_page_rows() * SET_ROW + 8 + 18 + 30 + 10;
     *x = (UI_W - *w) / 2;
     *y = (UI_H - *h) / 2;
 }
@@ -1178,6 +1203,7 @@ static void settings_show(void)
 {
     settings_up = 1;
     settings_sel = 0;
+    settings_slot = 0;
     settings_pressed = -1;
     w16_keys_release_all();
 }
@@ -1208,31 +1234,58 @@ static void settings_done_rect(int *bx, int *by, int *bw, int *bh)
     *bw = 90;
     *bh = 30;
     *bx = x + (w - *bw) / 2;
-    *by = y + h - 12 - *bh;
+    *by = y + h - 10 - *bh;
+}
+
+static void settings_go_page(int dir)
+{
+    int n = plat_page_count();
+    settings_page = (settings_page + n + dir) % n;
+    settings_sel = 0;
+    settings_slot = 0;
 }
 
 static int settings_key(int vk)
 {
-    int n = plat_setting_count();
+    int rows[64], n = page_rows(settings_page, rows, 64);
+    int row = settings_sel < n ? rows[settings_sel] : -1;
+    int slots = row >= 0 ? plat_setting_slots(row) : 0;
     switch (vk) {
     case VK_UP:
         settings_sel = (settings_sel + n) % (n + 1);
         break;
     case VK_DOWN:
-    case VK_TAB:
         settings_sel = (settings_sel + 1) % (n + 1);
+        break;
+    case VK_TAB:
+        settings_go_page(w16_key_is_down(VK_SHIFT) ? -1 : 1);
+        break;
+    case VK_NEXT:
+        settings_go_page(1);
+        break;
+    case VK_PRIOR:
+        settings_go_page(-1);
         break;
     case VK_LEFT:
     case VK_RIGHT:
-        if (settings_sel < n && plat_setting_editable(settings_sel))
-            plat_setting_change(settings_sel, vk == VK_LEFT ? -1 : 1);
+        if (slots)
+            settings_slot = vk == VK_LEFT ? 0 : slots - 1;
+        else if (row >= 0 && plat_setting_editable(row))
+            plat_setting_change(row, vk == VK_LEFT ? -1 : 1);
         break;
     case VK_RETURN:
     case VK_SPACE:
-        if (settings_sel == n)
+        if (row < 0)
             settings_close();
-        else if (plat_setting_editable(settings_sel))
-            plat_setting_change(settings_sel, 1);
+        else if (slots)
+            plat_setting_bind(row, settings_slot);
+        else if (plat_setting_editable(row))
+            plat_setting_change(row, 1);
+        break;
+    case VK_BACK:
+    case VK_DELETE:
+        if (slots)
+            plat_setting_clear(row, settings_slot);
         break;
     case VK_ESCAPE:
     case VK_F9:
@@ -1243,16 +1296,37 @@ static int settings_key(int vk)
     return 1;
 }
 
+/* the page names along the top */
+static void tab_rect(int i, int *tx, int *ty, int *tw, int *th)
+{
+    int x, y, w, h, n = plat_page_count();
+    settings_rect(&x, &y, &w, &h);
+    *tw = (w - 16) / n;
+    *th = 22;
+    *tx = x + 8 + i * *tw;
+    *ty = y + 21 + 6;
+}
+
+/* a key or button row's two boxes */
+static void slot_rect(int x, int w, int ry, int slot, int *sx, int *sw)
+{
+    int vx = x + SET_VX, vw = x + w - 12 - vx;
+    *sw = (vw - 6) / 2;
+    *sx = vx + slot * (*sw + 6);
+    (void)ry;
+}
+
 static int settings_mouse(int mx, int my, int down)
 {
     int x, y, w, h, bx, by, bw, bh;
     settings_rect(&x, &y, &w, &h);
     settings_done_rect(&bx, &by, &bw, &bh);
+    int rows[64], n = page_rows(settings_page, rows, 64);
     if (mx >= bx && mx < bx + bw && my >= by && my < by + bh) {
-        settings_sel = plat_setting_count();
+        settings_sel = n;
         if (down)
-            settings_pressed = settings_sel;
-        else if (settings_pressed == settings_sel)
+            settings_pressed = n;
+        else if (settings_pressed == n)
             settings_close();
         return 1;
     }
@@ -1264,12 +1338,31 @@ static int settings_mouse(int mx, int my, int down)
         settings_close();               /* a click outside, as with the menu */
         return 1;
     }
-    int r = (my - (y + 21 + 12)) / SET_ROW;
-    if (my >= y + 21 + 12 && r < plat_setting_count()) {
+    for (int i = 0; i < plat_page_count(); i++) {
+        int tx, ty, tw, th;
+        tab_rect(i, &tx, &ty, &tw, &th);
+        if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+            settings_page = i;
+            settings_sel = 0;
+            return 1;
+        }
+    }
+    int r = (my - (y + SET_TOP)) / SET_ROW;
+    if (my >= y + SET_TOP && r < n) {
         settings_sel = r;
-        int vx = x + 170;
-        if (plat_setting_editable(r) && mx >= vx)
-            plat_setting_change(r, mx < vx + (x + w - 16 - vx) / 2 ? -1 : 1);
+        int row = rows[r], vx = x + SET_VX;
+        if (plat_setting_slots(row)) {
+            for (int k = 0; k < plat_setting_slots(row); k++) {
+                int sx, sw;
+                slot_rect(x, w, 0, k, &sx, &sw);
+                if (mx >= sx && mx < sx + sw) {
+                    settings_slot = k;
+                    plat_setting_bind(row, k);
+                }
+            }
+        } else if (plat_setting_editable(row) && mx >= vx) {
+            plat_setting_change(row, mx < vx + (x + w - 16 - vx) / 2 ? -1 : 1);
+        }
     }
     return 1;
 }
@@ -1286,16 +1379,51 @@ static void settings_draw(void)
     fill(x + 1, y + 20, w - 2, 1, C_BLACK);
     const char *cap = "Port Settings";
     text(x + (w - text_width(cap)) / 2, y + 3, cap, C_CAPTION_TEXT);
-    int n = plat_setting_count();
-    int vx = x + 170, vw = x + w - 16 - vx;
-    for (int i = 0; i < n; i++) {
-        int ry = y + 21 + 12 + i * SET_ROW;
-        int sel = i == settings_sel, ed = plat_setting_editable(i);
+
+    /* the pages */
+    for (int i = 0; i < plat_page_count(); i++) {
+        int tx, ty, tw, th;
+        tab_rect(i, &tx, &ty, &tw, &th);
+        const char *name = plat_page_name(i);
+        if (i == settings_page) {
+            fill(tx, ty, tw - 2, th, C_FACE);
+            frame(tx, ty, tw - 2, th, C_BLACK);
+        } else {
+            fill(tx, ty + th - 1, tw - 2, 1, C_SHADOW);
+        }
+        text(tx + (tw - 2 - text_width(name)) / 2, ty + (th - 16) / 2, name,
+             i == settings_page ? C_BLACK : C_GRAY_TEXT);
+    }
+
+    int rows[64], n = page_rows(settings_page, rows, 64);
+    int vx = x + SET_VX, vw = x + w - 12 - vx;
+    for (int r = 0; r < n; r++) {
+        int i = rows[r];
+        int ry = y + SET_TOP + r * SET_ROW;
+        int sel = r == settings_sel, ed = plat_setting_editable(i);
+        int slots = plat_setting_slots(i);
         if (sel)
-            fill(x + 8, ry, w - 16, SET_ROW - 2, C_HILITE);
-        uint32_t c = sel ? C_WHITE : C_BLACK;
-        text(x + 16, ry + (SET_ROW - 18) / 2, plat_setting_name(i), c);
+            fill(x + 8, ry, w - 16, SET_ROW - 2, slots ? C_FACE : C_HILITE);
+        uint32_t c = sel && !slots ? C_WHITE : C_BLACK;
+        text_n(x + 16, ry + (SET_ROW - 18) / 2, plat_setting_name(i),
+               fit_chars(plat_setting_name(i), SET_VX - 20), c);
         char v[128];
+        if (slots) {
+            for (int k = 0; k < slots; k++) {
+                int sx, sw;
+                slot_rect(x, w, ry, k, &sx, &sw);
+                int here = sel && k == settings_slot, waiting = plat_setting_capturing(i) == k;
+                fill(sx, ry + 1, sw, SET_ROW - 4, waiting ? C_CAPTION : here ? C_HILITE : C_WHITE);
+                frame(sx, ry + 1, sw, SET_ROW - 4, here ? C_BLACK : C_SHADOW);
+                plat_setting_slot_value(i, k, v, sizeof v);
+                int tw = text_width(v);
+                if (tw > sw - 6)
+                    tw = sw - 6;
+                text_n(sx + (sw - tw) / 2, ry + (SET_ROW - 18) / 2, v, fit_chars(v, sw - 6),
+                       here && !waiting ? C_WHITE : C_BLACK);
+            }
+            continue;
+        }
         plat_setting_value(i, v, sizeof v);
         uint32_t vc = ed ? c : sel ? C_FACE : C_GRAY_TEXT;
         int tw = text_width(v);
@@ -1305,14 +1433,24 @@ static void settings_draw(void)
         if (ed) {
             /* arrows: left lowers, right raises */
             int ay = ry + SET_ROW / 2 - 1;
-            for (int k = 0; k < 6; k++) {
+            for (int k = 0; k < 5; k++) {
                 fill(vx + 4 + k, ay - k, 1, 2 * k + 1, c);
                 fill(vx + vw - 5 - k, ay - k, 1, 2 * k + 1, c);
             }
         }
     }
+
+    /* what the keys do here */
     int bx, by, bw, bh;
     settings_done_rect(&bx, &by, &bw, &bh);
+    int row = settings_sel < n ? rows[settings_sel] : -1;
+    const char *hint = row >= 0 && plat_setting_capturing(row) >= 0
+        ? "Press the key or button to use (Esc leaves it as it was)"
+        : row >= 0 && plat_setting_slots(row)
+        ? "Enter or A: change   Backspace: clear   Tab, LB, RB: pages"
+        : "Left and right change it   Tab, LB, RB: other pages";
+    text(x + (w - text_width(hint)) / 2, by - 22, hint, C_GRAY_TEXT);
+
     int pressed = settings_pressed == n;
     bevel(bx, by, bw, bh, pressed);
     frame(bx - 1, by - 1, bw + 2, bh + 2, C_BLACK);

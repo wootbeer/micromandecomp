@@ -57,6 +57,15 @@ int hostfs_remove(const char *path)
     return r == 0;
 }
 
+int hostfs_rename(const char *from, const char *to)
+{
+    wchar_t *wf = wide(from), *wt = wide(to);
+    int r = wf && wt ? _wrename(wf, wt) : -1;
+    SDL_free(wf);
+    SDL_free(wt);
+    return r == 0;
+}
+
 static int make_dir(const char *path)
 {
     wchar_t *wp = wide(path);
@@ -97,6 +106,7 @@ int hostfs_is_dir(const char *path)
 }
 
 int hostfs_remove(const char *path) { return remove(path) == 0; }
+int hostfs_rename(const char *from, const char *to) { return rename(from, to) == 0; }
 
 static int make_dir(const char *path) { return mkdir(path, 0755) == 0; }
 

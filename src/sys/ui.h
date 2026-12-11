@@ -31,10 +31,19 @@ int ui_render(uint32_t *argb);
 /* the port's settings, for the panel (platform.c): rows of a name and a value that left and right
  * change */
 int plat_setting_count(void);
+int plat_page_count(void);
+const char *plat_page_name(int page);
+int plat_setting_page(int i);
 const char *plat_setting_name(int i);
 void plat_setting_value(int i, char *buf, size_t size);
 int plat_setting_editable(int i);
 void plat_setting_change(int i, int dir);      /* dir -1 or +1; applied at once */
+/* key and button rows: two of them each; bind waits for the next key or button pressed */
+int plat_setting_slots(int i);                 /* 0 for an ordinary row */
+void plat_setting_slot_value(int i, int slot, char *buf, size_t size);
+void plat_setting_bind(int i, int slot);
+void plat_setting_clear(int i, int slot);
+int plat_setting_capturing(int i);             /* the slot waiting for a key, or -1 */
 void plat_settings_save(void);
 void plat_text_input(int on);    /* the on-screen keyboard (where there is one) */
 

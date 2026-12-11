@@ -20,6 +20,7 @@ FILE *hostfs_fopen(const char *path, const char *mode);
 int hostfs_is_file(const char *path);
 int hostfs_is_dir(const char *path);
 int hostfs_remove(const char *path);
+int hostfs_rename(const char *from, const char *to);   /* fails if to is there (Windows) */
 int hostfs_mkdirs(const char *path);              /* the folder and those above it; 1 if it is there */
 int hostfs_writable(const char *dir);             /* a file can be made in it */
 

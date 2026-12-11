@@ -42,6 +42,16 @@ typedef struct {
     size_t size;
 } W16Res;
 
+/* the arena: what the game allocates (see w16_kernel.c); zeroed */
+void *w16_alloc(size_t bytes);
+void *w16_realloc(void *p, size_t bytes);
+void w16_free(void *p);
+int w16_in_arena(const void *p);
+size_t w16_arena_used(void);
+size_t w16_arena_peak(void);
+const void *w16_arena_bytes(void);
+void w16_arena_restore(const void *bytes, size_t used);
+
 void w16_kernel_init(const char *game_dir, const char *save_dir);
 const char *w16_game_dir(void);
 const char *w16_save_dir(void);

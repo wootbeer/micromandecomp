@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hostfs.h"
+#include "state.h"
 
 #define PATH_SEP HOST_SEP
 
@@ -71,31 +72,156 @@ FILE *w16_fopen_game(const char *name, const char *mode)
     return hostfs_fopen(path, mode);
 }
 
+/* --- the arena --------------------------------------------------------------------------------
+ * Everything the game allocates (its memory blocks, and the DCs and palettes it makes) comes from one
+ * region, laid out the same way whenever the game does the same things. A save state is then a copy
+ * of the region's used part: put back, every pointer the game holds into it is right again. Blocks
+ * have a header (their size and their neighbour's); the free ones are found first-fit and merged
+ * with free neighbours, and the region ends at the last used block. */
+
+#define ARENA_CAP ((size_t)96 << 20)
+#define ARENA_ALIGN 16
+
+typedef struct {
+    uint32_t size;              /* bytes of the block, header included */
+    uint32_t prev;              /* size of the block before (0 for the first) */
+    uint32_t used;
+    uint32_t pad;
+} ArenaHdr;
+
+static unsigned char *arena;
+static size_t arena_top, arena_peak;
+
+static void arena_init(void)
+{
+    if (arena)
+        return;
+    arena = malloc(ARENA_CAP);
+    if (!arena)
+        plat_fatal("not enough memory (%u MB)", (unsigned)(ARENA_CAP >> 20));
+}
+
+static ArenaHdr *hdr_at(size_t off) { return (ArenaHdr *)(arena + off); }
+
+void *w16_alloc(size_t bytes)
+{
+    arena_init();
+    size_t need = (sizeof(ArenaHdr) + (bytes ? bytes : 1) + ARENA_ALIGN - 1) & ~(size_t)(ARENA_ALIGN - 1);
+    /* first fit among the free blocks */
+    for (size_t off = 0; off < arena_top; off += hdr_at(off)->size) {
+        ArenaHdr *h = hdr_at(off);
+        if (h->used || h->size < need)
+            continue;
+        if (h->size - need >= sizeof(ArenaHdr) + ARENA_ALIGN) {
+            /* split: the rest stays free */
+            size_t rest = h->size - need;
+            ArenaHdr *r = hdr_at(off + need);
+            r->size = (uint32_t)rest;
+            r->prev = (uint32_t)need;
+            r->used = 0;
+            if (off + h->size < arena_top)
+                hdr_at(off + h->size)->prev = (uint32_t)rest;
+            h->size = (uint32_t)need;
+        }
+        h->used = 1;
+        memset(h + 1, 0, h->size - sizeof *h);
+        return h + 1;
+    }
+    if (arena_top + need > ARENA_CAP)
+        plat_fatal("out of game memory (%u MB)", (unsigned)(ARENA_CAP >> 20));
+    ArenaHdr *h = hdr_at(arena_top);
+    h->size = (uint32_t)need;
+    h->prev = (uint32_t)(arena_top ? 0 : 0);
+    /* the block before the end is the last one: find its size */
+    if (arena_top) {
+        size_t last = 0;
+        for (size_t off = 0; off < arena_top; off += hdr_at(off)->size)
+            last = off;
+        h->prev = hdr_at(last)->size;
+    }
+    h->used = 1;
+    arena_top += need;
+    if (arena_top > arena_peak)
+        arena_peak = arena_top;
+    memset(h + 1, 0, need - sizeof *h);
+    return h + 1;
+}
+
+void w16_free(void *p)
+{
+    if (!p)
+        return;
+    ArenaHdr *h = (ArenaHdr *)p - 1;
+    size_t off = (size_t)((unsigned char *)h - arena);
+    h->used = 0;
+    /* merge with the next block if it is free */
+    size_t next = off + h->size;
+    if (next < arena_top && !hdr_at(next)->used) {
+        h->size += hdr_at(next)->size;
+        if (off + h->size < arena_top)
+            hdr_at(off + h->size)->prev = h->size;
+    }
+    /* and with the one before */
+    if (h->prev && !hdr_at(off - h->prev)->used) {
+        ArenaHdr *b = hdr_at(off - h->prev);
+        b->size += h->size;
+        if (off - h->prev + b->size < arena_top)
+            hdr_at(off - h->prev + b->size)->prev = b->size;
+        off -= h->prev;
+        h = b;
+    }
+    /* a free block at the end gives its room back */
+    if (off + h->size == arena_top)
+        arena_top = off;
+}
+
+void *w16_realloc(void *p, size_t bytes)
+{
+    if (!p)
+        return w16_alloc(bytes);
+    ArenaHdr *h = (ArenaHdr *)p - 1;
+    size_t have = h->size - sizeof *h;
+    if (bytes <= have)
+        return p;
+    void *q = w16_alloc(bytes);
+    memcpy(q, p, have);
+    w16_free(p);
+    return q;
+}
+
+int w16_in_arena(const void *p)
+{
+    return arena && (const unsigned char *)p >= arena && (const unsigned char *)p < arena + ARENA_CAP;
+}
+
+size_t w16_arena_used(void) { return arena_top; }
+size_t w16_arena_peak(void) { return arena_peak; }
+const void *w16_arena_bytes(void) { arena_init(); return arena; }
+
+void w16_arena_restore(const void *bytes, size_t used)
+{
+    arena_init();
+    memcpy(arena, bytes, used);
+    arena_top = used;
+}
+
 /* --- memory ----------------------------------------------------------------------------------- */
 
 static W16Mem *mem_new(enum w16_kind kind, size_t bytes, int zero)
 {
-    W16Mem *m = calloc(1, sizeof *m);
-    if (!m)
-        return NULL;
+    W16Mem *m = w16_alloc(sizeof *m);
     m->obj.kind = kind;
     m->size = bytes;
     /* always zeroed: the original's memory was whatever Windows left there, and nothing relies on
      * that being anything in particular */
     (void)zero;
-    m->data = calloc(1, bytes ? bytes : 1);
-    if (!m->data) {
-        free(m);
-        return NULL;
-    }
+    m->data = w16_alloc(bytes);
     return m;
 }
 
 static void *mem_resize(W16Mem *m, size_t bytes)
 {
-    unsigned char *p = realloc(m->data, bytes ? bytes : 1);
-    if (!p)
-        return NULL;
+    unsigned char *p = w16_realloc(m->data, bytes);
     if (bytes > m->size)
         memset(p + m->size, 0, bytes - m->size);
     m->data = p;
@@ -121,9 +247,9 @@ HGLOBAL GlobalFree(HGLOBAL h)
 {
     W16Mem *m = (W16Mem *)h;
     if (m && m->obj.kind == K_GLOBAL) {
-        free(m->data);
+        w16_free(m->data);
         m->obj.kind = K_NONE;
-        free(m);
+        w16_free(m);
     }
     return NULL;
 }
@@ -169,9 +295,9 @@ HLOCAL LocalFree(HLOCAL h)
 {
     W16Mem *m = (W16Mem *)h;
     if (m && m->obj.kind == K_LOCAL) {
-        free(m->data);
+        w16_free(m->data);
         m->obj.kind = K_NONE;
-        free(m);
+        w16_free(m);
     }
     return NULL;
 }
@@ -583,4 +709,40 @@ void w16_kernel_init(const char *gdir, const char *sdir)
     snprintf(game_dir, sizeof game_dir, "%s", gdir && *gdir ? gdir : ".");
     snprintf(save_dir, sizeof save_dir, "%s", sdir && *sdir ? sdir : game_dir);
     load_resources();
+}
+
+/* --- save states (state.c) -------------------------------------------------------------------- */
+
+void w16_kernel_state_save(StateOut *o)
+{
+    uint64_t top = arena_top;
+    state_put(o, &ms_seed, sizeof ms_seed);
+    state_put(o, &top, sizeof top);
+    state_put(o, arena, arena_top);
+}
+
+void w16_kernel_state_load(StateIn *in)
+{
+    uint64_t top = 0;
+    uint32_t seed = 0;
+    state_get(in, &seed, sizeof seed);
+    state_get(in, &top, sizeof top);
+    const void *bytes = top <= ARENA_CAP ? state_peek(in, (size_t)top) : NULL;
+    if (!bytes)
+        in->bad = 1;
+    if (in->bad || in->dry)
+        return;
+    ms_seed = seed;
+    w16_arena_restore(bytes, (size_t)top);
+}
+
+/* where a state's pointers may point besides the arena and the program: the EXE and its resource
+ * table */
+int w16_kernel_object_range(int i, const void **base, size_t *size)
+{
+    switch (i) {
+    case 0: *base = exe; *size = exe_size; return 1;
+    case 1: *base = res; *size = (size_t)nres * sizeof *res; return 1;
+    }
+    return 0;
 }

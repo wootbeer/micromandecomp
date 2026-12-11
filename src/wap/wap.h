@@ -96,10 +96,12 @@ typedef struct {
     int16_t frame;                      /* 08 <-> sprite f0e: frame, 1-based */
     int16_t width;                      /* 0A <-> sprite wait: width (halved to find the left) */
     int16_t height;                     /* 0C <-> sprite f12: height */
-    int16_t f0e;                        /* 0E <-> sprite sprite_flags (unknown) */
+    int16_t f0e;                        /* 0E <-> sprite f14: unused (0 in every object of
+                                           MICRO1.RMP, only ever copied) */
     int16_t wait;                       /* 10 <-> sprite draw_flags: frames before its behaviour runs
                                            again */
-    int16_t f12;                        /* 12 <-> sprite f1a (unknown) */
+    int16_t f12;                        /* 12 <-> sprite f1a: unused (0 in every object of
+                                           MICRO1.RMP, only ever copied) */
     int16_t sprite_flags;               /* 14 <-> sprite f1c: flags (1 remove, 0x10 can't be hurt,
                                            0x40 platform, 0x80 reflects shots ...) */
     int16_t draw_flags;                 /* 16 <-> sprite f1e: draw flags (1 uncompressed, 2 vflip,
@@ -206,12 +208,12 @@ struct WAPSPRITE {
                                            width/2 + 1) */
     int16_t height;                     /* 12 height (relative to y - height/2 + 1) */
     int16_t f14;                        /* 14 KEEP: object parameter copied to/from the room object
-                                           (WAPOBJ frame), otherwise unused */
+                                           (WAPOBJ f0e), otherwise unused */
     int16_t wait;                       /* 16 frames before the behaviour runs again (counted down
                                            by WAP_MoveSprites) */
     int16_t cls;                        /* 18 sprite class 1-7 (WAP_AddSprite's 4th argument) */
     int16_t f1a;                        /* 1A KEEP: object parameter copied to/from the room object
-                                           (WAPOBJ height), otherwise unused */
+                                           (WAPOBJ f12), otherwise unused */
     uint16_t flags;                     /* 1C 1 remove, 4 dying/not a target, 0x0C touch runs own
                                            hit proc, 0x10 not hurt, 0x40 platform, 0x80 bounces
                                            shots */
