@@ -1,0 +1,18 @@
+# game files: never committed, bring your own
+gamefiles/
+*.EXE
+*.exe
+*.DLL
+*.dll
+*.IMG
+*.RMP
+*.PG1
+*.PG2
+*.M0[1-4]
+*.GSF
+MICRO1.WAV
+# build output
+build/
+build-*/
+__pycache__/
+*.pyc

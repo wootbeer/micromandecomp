@@ -1,0 +1,14 @@
+# Names of functions in MICRO1.EXE: seg:off name
+2:31a0 WinMain
+2:3698 MainWndProc
+2:895a __astart
+2:a602 WAP_Init
+1:3d26 WAP_InitImages
+1:0000 WAP_InitPages
+1:11c8 WAP_InitPats
+1:82c4 WAP_InitRooms
+1:416e WAP_InitSprites
+1:ad2a WAP_InitPal
+1:0780 WAP_LoadPage
+1:4108 WAP_LoadImage
+1:8314 WAP_LoadRooms
