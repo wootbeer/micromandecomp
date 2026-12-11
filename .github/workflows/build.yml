@@ -1,0 +1,113 @@
+# Builds the port on every push and pull request, and keeps the programs as downloads.
+# The game files are not here: the builds are checked, not played.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # Built inside the Steam Runtime (sniper: glibc 2.31, what the Steam Deck and Steam on any distro
+    # run games in), with SDL2 built in, so the program needs only the C library and runs on any
+    # desktop Linux from 2020 on as well as the Deck.
+    runs-on: ubuntu-latest
+    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (SDL2 fetched and linked in)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMICROMAN_BUNDLE_SDL2=ON -DMICROMAN_TESTS=ON
+          cmake --build build -j4
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Needs nothing a player would have to install
+        run: python3 tools/check_runtime.py build/microman --glibc 2.31
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microman-linux-x64
+          path: |
+            build/microman
+            README.md
+            licenses/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Visual Studio (SDL2 and the C run-time linked in)
+        run: |
+          cmake -S . -B build -DMICROMAN_BUNDLE_SDL2=ON -DMICROMAN_TESTS=ON
+          cmake --build build --config Release -j 4
+      - name: Tests (UTF-8 folder names, any letter case)
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Needs no Visual C++ Redistributable
+        run: python tools/check_runtime.py build/Release/microman.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microman-windows-x64
+          path: |
+            build/Release/microman.exe
+            build/Release/*.dll
+            README.md
+            licenses/
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: NDK and CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "cmake;3.22.1" > /dev/null
+      - name: Build the APK (SDL2 fetched and built for each ABI)
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microman-android
+          path: android/app/build/outputs/apk/release/app-release.apk
+      - name: Native libraries aligned for 16 KB pages
+        run: python3 tools/check_runtime.py --android android/app/build/intermediates/merged_native_libs/release/*/out/lib/*/*.so
+
+  mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - name: Cross-build the Windows exe
+        run: |
+          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DMICROMAN_TESTS=ON
+          cmake --build build-win -j4
+      - name: Needs no MinGW DLLs
+        run: python3 tools/check_runtime.py build-win/microman.exe build-win/hostfs_test.exe
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Debug build with AddressSanitizer and UBSan, warnings as errors
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMICROMAN_TESTS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build -j4
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: The decomp tools compile (running them needs the game files)
+        run: python -m py_compile decomp/tools/*.py tools/*.py

@@ -1,0 +1,5 @@
+// The Android app: SDL's activity, a screen that brings in the player's game files, and the game
+// itself built from the CMake project at the top of the repository (as libmain.so).
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}
