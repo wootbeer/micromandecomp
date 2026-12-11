@@ -36,6 +36,7 @@ void plat_setting_value(int i, char *buf, size_t size);
 int plat_setting_editable(int i);
 void plat_setting_change(int i, int dir);      /* dir -1 or +1; applied at once */
 void plat_settings_save(void);
+void plat_text_input(int on);    /* the on-screen keyboard (where there is one) */
 
 /* from w16_user.c */
 void w16_pump_once(void);

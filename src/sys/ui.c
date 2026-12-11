@@ -1376,6 +1376,9 @@ int ui_mouse(int x, int y, int button, int down)
 
 int ui_render(uint32_t *argb)
 {
+    /* the on-screen keyboard follows the focused edit box */
+    plat_text_input(!mbox && !settings_up && dlg && dlg->focus >= 0 && dlg->focus < dlg->nctl
+                    && dlg->ctl[dlg->focus].type == CT_EDIT && !dlg->ctl[dlg->focus].readonly);
     int any = ui_active() || (status[0] && (int32_t)(status_until - plat_ticks()) > 0);
     if (!any)
         return 0;

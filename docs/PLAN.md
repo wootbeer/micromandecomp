@@ -47,7 +47,8 @@ a log file.
 ------------
 - Windows 10/11: MSVC or MinGW, SDL2 bundled
 - Linux and the Steam Deck: built in the Steam Linux Runtime, add as a non-Steam game
-- Android: SDL2's Android project, touch controls, a folder picker for the game files
+- Android: SDL2's Android project in `android/` (done: touch controls, the player picks their zip,
+  files or folder on first start)
 
 6. Matching decomp (optional)
 -----------------------------

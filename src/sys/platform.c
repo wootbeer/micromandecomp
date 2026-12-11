@@ -193,6 +193,11 @@ static int find_game(const char *arg, char *out, size_t size)
         snprintf(cand[n++], sizeof cand[0], "%s", env);
     snprintf(cand[n++], sizeof cand[0], ".");
     snprintf(cand[n++], sizeof cand[0], "gamefiles");
+#ifdef __ANDROID__
+    /* where the app's setup screen copies the player's files */
+    if (SDL_AndroidGetInternalStoragePath())
+        snprintf(cand[n++], sizeof cand[0], "%s/gamefiles", SDL_AndroidGetInternalStoragePath());
+#endif
     if (base) {
         snprintf(cand[n++], sizeof cand[0], "%s", base);
         snprintf(cand[n++], sizeof cand[0], "%sgamefiles", base);
@@ -298,6 +303,9 @@ static void picture_rect(SDL_Rect *r, int pw, int ph)
     r->y = (wh - r->h) / 2;
 }
 
+static void touch_draw(void);
+static void key_event(int vk, int down, int repeat);
+
 /* what the window shows, as drawn (for test scripts: the next frame, before it is presented) */
 static char pending_shot[512];
 
@@ -353,6 +361,7 @@ void plat_present(void)
         picture_rect(&u, UI_W, UI_H);
         SDL_RenderCopy(renderer, ui_tex, NULL, &u);
     }
+    touch_draw();
     if (pending_shot[0]) {
         write_shot(pending_shot);
         pending_shot[0] = 0;
@@ -360,10 +369,216 @@ void plat_present(void)
     SDL_RenderPresent(renderer);
 }
 
+/* --- touch controls --------------------------------------------------------------------------- */
+
+/* On a touch screen: a d-pad at the bottom left, jump and fire at the bottom right, the menu at the
+ * top right, drawn over the edges of the screen once it has been touched (and hidden again by a key
+ * or a gamepad). In menus and dialogs a finger is the mouse. */
+enum { TC_NONE, TC_DPAD, TC_JUMP, TC_FIRE, TC_MENU, TC_UI };
+
+static int touch_shown;
+static struct {
+    SDL_FingerID id;
+    int used, ctl;
+    int keys[2];                /* the d-pad's keys held by this finger */
+} fingers[10];
+
+typedef struct { float x, y, r; } Circle;
+
+/* where the controls are, in renderer pixels */
+static void touch_layout(Circle *dpad, Circle *jump, Circle *fire, Circle *menu)
+{
+    int ww, wh;
+    SDL_GetRendererOutputSize(renderer, &ww, &wh);
+    float u = (float)(ww < wh ? ww : wh) / 6.0f;
+    *dpad = (Circle){1.25f * u, wh - 1.25f * u, 1.0f * u};
+    *jump = (Circle){ww - 0.85f * u, wh - 1.75f * u, 0.55f * u};
+    *fire = (Circle){ww - 1.95f * u, wh - 0.85f * u, 0.55f * u};
+    *menu = (Circle){ww - 0.55f * u, 0.55f * u, 0.35f * u};
+}
+
+static void draw_disc(float cx, float cy, float r, SDL_Color c)
+{
+    SDL_Vertex v[3 * 32];
+    for (int i = 0; i < 32; i++) {
+        float a0 = i * 6.2831853f / 32, a1 = (i + 1) * 6.2831853f / 32;
+        v[i * 3] = (SDL_Vertex){{cx, cy}, c, {0, 0}};
+        v[i * 3 + 1] = (SDL_Vertex){{cx + r * SDL_cosf(a0), cy + r * SDL_sinf(a0)}, c, {0, 0}};
+        v[i * 3 + 2] = (SDL_Vertex){{cx + r * SDL_cosf(a1), cy + r * SDL_sinf(a1)}, c, {0, 0}};
+    }
+    SDL_RenderGeometry(renderer, NULL, v, 3 * 32, NULL, 0);
+}
+
+static void draw_tri(float x0, float y0, float x1, float y1, float x2, float y2, SDL_Color c)
+{
+    SDL_Vertex v[3] = {{{x0, y0}, c, {0, 0}}, {{x1, y1}, c, {0, 0}}, {{x2, y2}, c, {0, 0}}};
+    SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
+}
+
+static int ctl_held(int ctl)
+{
+    for (int i = 0; i < 10; i++)
+        if (fingers[i].used && fingers[i].ctl == ctl)
+            return 1;
+    return 0;
+}
+
+static int dpad_held(int vk)
+{
+    for (int i = 0; i < 10; i++)
+        if (fingers[i].used && fingers[i].ctl == TC_DPAD && (fingers[i].keys[0] == vk || fingers[i].keys[1] == vk))
+            return 1;
+    return 0;
+}
+
+static void touch_draw(void)
+{
+    if (!touch_shown || ui_active())
+        return;
+    Circle dp, ju, fi, me;
+    touch_layout(&dp, &ju, &fi, &me);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_Color base = {0, 0, 0, 90}, mark = {255, 255, 255, 150}, lit = {255, 255, 255, 230};
+    draw_disc(dp.x, dp.y, dp.r, base);
+    float a = dp.r * 0.62f, b = dp.r * 0.2f, t = dp.r * 0.9f;
+    draw_tri(dp.x - t, dp.y, dp.x - a, dp.y - b, dp.x - a, dp.y + b, dpad_held(VK_LEFT) ? lit : mark);
+    draw_tri(dp.x + t, dp.y, dp.x + a, dp.y - b, dp.x + a, dp.y + b, dpad_held(VK_RIGHT) ? lit : mark);
+    draw_tri(dp.x, dp.y - t, dp.x - b, dp.y - a, dp.x + b, dp.y - a, dpad_held(VK_UP) ? lit : mark);
+    draw_tri(dp.x, dp.y + t, dp.x - b, dp.y + a, dp.x + b, dp.y + a, dpad_held(VK_DOWN) ? lit : mark);
+    /* jump: an up arrow; fire: a dot */
+    draw_disc(ju.x, ju.y, ju.r, ctl_held(TC_JUMP) ? (SDL_Color){255, 255, 255, 120} : base);
+    draw_tri(ju.x, ju.y - ju.r * 0.5f, ju.x - ju.r * 0.45f, ju.y + ju.r * 0.3f, ju.x + ju.r * 0.45f,
+             ju.y + ju.r * 0.3f, mark);
+    draw_disc(fi.x, fi.y, fi.r, ctl_held(TC_FIRE) ? (SDL_Color){255, 255, 255, 120} : base);
+    draw_disc(fi.x, fi.y, fi.r * 0.3f, mark);
+    /* menu: three bars */
+    draw_disc(me.x, me.y, me.r, base);
+    SDL_SetRenderDrawColor(renderer, mark.r, mark.g, mark.b, mark.a);
+    for (int i = -1; i <= 1; i++) {
+        SDL_FRect bar = {me.x - me.r * 0.5f, me.y + i * me.r * 0.35f - me.r * 0.07f, me.r, me.r * 0.14f};
+        SDL_RenderFillRectF(renderer, &bar);
+    }
+}
+
+static void mouse_event(int x, int y, int button, int down);
+
+static void dpad_keys(float dx, float dy, float r, int keys[2])
+{
+    float dz = r * 0.25f;
+    keys[0] = dx < -dz ? VK_LEFT : dx > dz ? VK_RIGHT : 0;
+    keys[1] = dy < -dz * 1.6f ? VK_UP : dy > dz * 1.6f ? VK_DOWN : 0;
+}
+
+/* a finger's position in window coordinates, for the mouse */
+static void finger_window_pos(float nx, float ny, int *x, int *y)
+{
+    int lw, lh;
+    SDL_GetWindowSize(window, &lw, &lh);
+    *x = (int)(nx * lw);
+    *y = (int)(ny * lh);
+}
+
+static void touch_event(const SDL_TouchFingerEvent *e)
+{
+    int ww, wh;
+    SDL_GetRendererOutputSize(renderer, &ww, &wh);
+    float px = e->x * ww, py = e->y * wh;
+    int slot = -1;
+    for (int i = 0; i < 10; i++)
+        if (fingers[i].used && fingers[i].id == e->fingerId)
+            slot = i;
+    if (e->type == SDL_FINGERDOWN) {
+        touch_shown = 1;
+        if (slot < 0)
+            for (int i = 0; i < 10 && slot < 0; i++)
+                if (!fingers[i].used)
+                    slot = i;
+        if (slot < 0)
+            return;
+        memset(&fingers[slot], 0, sizeof fingers[slot]);
+        fingers[slot].used = 1;
+        fingers[slot].id = e->fingerId;
+        if (ui_active()) {
+            int x, y;
+            finger_window_pos(e->x, e->y, &x, &y);
+            fingers[slot].ctl = TC_UI;
+            mouse_event(x, y, SDL_BUTTON_LEFT, 1);
+            return;
+        }
+        Circle dp, ju, fi, me;
+        touch_layout(&dp, &ju, &fi, &me);
+#define NEAR(c, k) ((px - (c).x) * (px - (c).x) + (py - (c).y) * (py - (c).y) < (c).r * (c).r * (k) * (k))
+        if (NEAR(me, 1.4f)) {
+            fingers[slot].ctl = TC_MENU;
+            ui_open_menu();
+        } else if (NEAR(ju, 1.35f)) {
+            fingers[slot].ctl = TC_JUMP;
+            key_event(VK_SPACE, 1, 0);
+        } else if (NEAR(fi, 1.35f)) {
+            fingers[slot].ctl = TC_FIRE;
+            key_event(VK_INSERT, 1, 0);
+        } else if (NEAR(dp, 1.6f) || px < ww / 2) {
+            /* the d-pad, or anywhere on the left half */
+            fingers[slot].ctl = TC_DPAD;
+            dpad_keys(px - dp.x, py - dp.y, dp.r, fingers[slot].keys);
+            for (int k = 0; k < 2; k++)
+                key_event(fingers[slot].keys[k], 1, 0);
+        }
+#undef NEAR
+        return;
+    }
+    if (slot < 0)
+        return;
+    if (fingers[slot].ctl == TC_UI) {
+        int x, y;
+        finger_window_pos(e->x, e->y, &x, &y);
+        if (e->type == SDL_FINGERUP) {
+            mouse_event(x, y, SDL_BUTTON_LEFT, 0);
+            fingers[slot].used = 0;
+        }
+        return;
+    }
+    if (fingers[slot].ctl == TC_DPAD) {
+        int nk[2] = {0, 0};
+        if (e->type == SDL_FINGERMOTION) {
+            Circle dp, ju, fi, me;
+            touch_layout(&dp, &ju, &fi, &me);
+            dpad_keys(px - dp.x, py - dp.y, dp.r, nk);
+        }
+        for (int k = 0; k < 2; k++)
+            if (fingers[slot].keys[k] != nk[k]) {
+                key_event(fingers[slot].keys[k], 0, 0);
+                key_event(nk[k], 1, 0);
+                fingers[slot].keys[k] = nk[k];
+            }
+    } else if (e->type == SDL_FINGERUP) {
+        if (fingers[slot].ctl == TC_JUMP)
+            key_event(VK_SPACE, 0, 0);
+        else if (fingers[slot].ctl == TC_FIRE)
+            key_event(VK_INSERT, 0, 0);
+    }
+    if (e->type == SDL_FINGERUP)
+        fingers[slot].used = 0;
+}
+
+/* the on-screen keyboard, only while a dialog's edit box has the focus */
+void plat_text_input(int on)
+{
+    static int now = -1;
+    if (!SDL_HasScreenKeyboardSupport() || on == now)
+        return;
+    now = on;
+    if (on)
+        SDL_StartTextInput();
+    else
+        SDL_StopTextInput();
+}
+
 /* --- test scripts ----------------------------------------------------------------------------
  * MICROMAN_SCRIPT names a file of lines "ms action": at ms milliseconds after the start, do the
  * action: "shot FILE.bmp" (the window's picture), "key VK" / "keydown VK" / "keyup VK" (a number or
- * a letter), "cmd ID" (a menu command), "quit". For checking the port against the original. */
+ * a letter), "cmd ID" (a menu command), "finger down|move|up ID X Y" (a touch, X and Y
+ * from 0 to 1), "quit". For checking the port against the original. */
 
 typedef struct {
     uint32_t at;
@@ -383,7 +598,7 @@ static void script_load(void)
         return;
     while (fgets(line, sizeof line, f)) {
         ScriptStep st = {0};
-        if (sscanf(line, "%u %15s %255s", &st.at, st.action, st.arg) < 2)
+        if (sscanf(line, "%u %15s %255[^\n]", &st.at, st.action, st.arg) < 2)
             continue;
         script = realloc(script, sizeof *script * (script_len + 1));
         script[script_len++] = st;
@@ -422,6 +637,24 @@ static void script_run(void)
             key_event(vk_from(st->arg), 0, 0);
         else if (!strcmp(st->action, "cmd") && w16_main_window())
             w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)atoi(st->arg), 0);
+        else if (!strcmp(st->action, "finger")) {
+            /* "finger down|move|up ID X Y", X and Y from 0 to 1 across the window */
+            char what[8] = "";
+            int id = 0;
+            float fx = 0, fy = 0;
+            if (sscanf(st->arg, "%7s %d %f %f", what, &id, &fx, &fy) == 4) {
+                SDL_Event f;
+                SDL_zero(f);
+                f.type = !strcmp(what, "down") ? SDL_FINGERDOWN : !strcmp(what, "up") ? SDL_FINGERUP
+                                                                                       : SDL_FINGERMOTION;
+                f.tfinger.touchId = 1;
+                f.tfinger.fingerId = id;
+                f.tfinger.x = fx;
+                f.tfinger.y = fy;
+                f.tfinger.pressure = 1;
+                SDL_PushEvent(&f);
+            }
+        }
         else if (!strcmp(st->action, "quit"))
             quit_requested = 1;
     }
@@ -452,7 +685,7 @@ static int vk_of(SDL_Scancode sc)
     case SDL_SCANCODE_KP_5: return VK_CLEAR;
     case SDL_SCANCODE_SPACE: return VK_SPACE;
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return VK_RETURN;
-    case SDL_SCANCODE_ESCAPE: return VK_ESCAPE;
+    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: return VK_ESCAPE;
     case SDL_SCANCODE_TAB: return VK_TAB;
     case SDL_SCANCODE_BACKSPACE: return VK_BACK;
     case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return VK_SHIFT;
@@ -581,6 +814,8 @@ int plat_pump(void)
                     toggle_fullscreen();
                 break;
             }
+            if (e.key.keysym.scancode != SDL_SCANCODE_AC_BACK)
+                touch_shown = 0;
             key_event(vk_of(e.key.keysym.scancode), down, e.key.repeat);
             break;
         }
@@ -588,8 +823,15 @@ int plat_pump(void)
             if (ui_active())
                 ui_text(e.text.text);
             break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERUP:
+        case SDL_FINGERMOTION:
+            touch_event(&e.tfinger);
+            break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
+            if (e.button.which == SDL_TOUCH_MOUSEID)
+                break;          /* a finger: touch_event has it */
             mouse_event(e.button.x, e.button.y, e.button.button, e.type == SDL_MOUSEBUTTONDOWN);
             break;
         case SDL_CONTROLLERDEVICEADDED:
@@ -598,6 +840,7 @@ int plat_pump(void)
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP: {
             int down = e.type == SDL_CONTROLLERBUTTONDOWN;
+            touch_shown = 0;
             if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK ||
                 (e.cbutton.button == SDL_CONTROLLER_BUTTON_START && ui_active())) {
                 if (down && !ui_active())
@@ -661,6 +904,8 @@ int main(int argc, char **argv)
             dir_arg = argv[i];
         }
     }
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");    /* Back is Esc, not quit */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
@@ -687,7 +932,8 @@ int main(int argc, char **argv)
     sound_configure(&cfg.sound);
     w16_user_init();
     w16_sound_init();
-    SDL_StartTextInput();
+    if (!SDL_HasScreenKeyboardSupport())
+        SDL_StartTextInput();   /* typed characters for the dialogs' edit boxes */
     script_load();
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i))

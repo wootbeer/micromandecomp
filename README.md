@@ -35,8 +35,8 @@ different sprites. The original's bugs are kept and commented.
 Building
 --------
 
-Needs CMake 3.16+ and a C and C++ compiler (C++ only for the music chip). SDL2 is used from the system if CMake finds it; otherwise it is
-downloaded and built in.
+Needs CMake 3.16+ and a C and C++ compiler (C++ only for the music chip). SDL2 is used from the
+system if CMake finds it; otherwise it is downloaded and built in.
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -49,9 +49,14 @@ cmake --build build --config Release
 - **Steam Deck**: build on any x86-64 Linux (the program only needs the system C library and SDL2,
   which SteamOS has), copy `microman` and the game files to the Deck, and add it to Steam as a
   non-Steam game. The controls are set up for the Deck's buttons.
+- **Android** (5.0 and later): `cd android`, then `./gradlew assembleRelease` (needs the Android SDK
+  with NDK 26.3 and CMake 3.22.1; Android Studio installs them if you open the `android` folder).
+  The APK is `android/app/build/outputs/apk/release/app-release.apk`. On first start the app asks
+  for your MicroMan zip, the MICRO1 files, or their folder, and copies them in; after that it starts
+  straight into the game. Touch the screen for the on-screen controls, or use a gamepad or keyboard.
 
-Every push is built for Linux and Windows by GitHub Actions (`.github/workflows/build.yml`); the
-programs are under the run's Artifacts.
+Every push is built for Linux, Windows and Android by GitHub Actions
+(`.github/workflows/build.yml`); the programs are under the run's Artifacts.
 
 Playing
 -------
@@ -72,6 +77,10 @@ microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game
 | Menu bar | F10, Esc or right-click | Back / Select (View on the Deck) |
 | Full screen | F11 or Alt+Enter | |
 | Port settings | F9, or Display > Port Settings | Back, then Display > Port Settings |
+
+On a touch screen (Android, or any touch screen once you touch it) there is a d-pad at the bottom
+left (or touch anywhere on the left half), jump and fire at the bottom right, and the menu at the
+top right; in menus and dialogs you tap. Android's Back is Esc.
 
 The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
 the gamepad's d-pad moves, A chooses and B cancels.
@@ -102,7 +111,7 @@ the texts are in [licenses/](licenses)):
 | [DMXOPL](https://github.com/sneakernets/DMXOPL) by sneakernets | the General MIDI FM instruments | MIT |
 | [TinySoundFont](https://github.com/schellingb/TinySoundFont) by Bernhard Schelling | SoundFonts, MIDI files | MIT |
 | [DejaVu Sans Mono](https://dejavu-fonts.github.io/) | the menu and dialog font | Bitstream Vera |
-| [SDL2](https://libsdl.org/) | window, input, audio | zlib |
+| [SDL2](https://libsdl.org/) | window, input, audio; its Java part in the Android app | zlib |
 
 Game Files
 ----------
