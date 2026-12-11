@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.16)
+project(MicroMan C)
+
+# MicroMan -- the decompiled game, built for today's systems.
+#
+#   cmake -S . -B build
+#   cmake --build build --config Release
+#
+# SDL2 is used from the system if CMake can find it (vcpkg, a distro package, or -DSDL2_DIR=...).
+# Otherwise it is downloaded and built statically, so a plain Windows + Visual Studio setup needs
+# nothing extra. The game files are NOT part of the build: players use their own copy of MicroMan
+# (put it in a gamefiles folder next to the program, or give its folder on the command line).
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+option(MICROMAN_FETCH_SDL2 "Download and build SDL2 if it isn't found" ON)
+
+find_package(SDL2 CONFIG QUIET)
+if(NOT SDL2_FOUND AND MICROMAN_FETCH_SDL2)
+	message(STATUS "SDL2 not found, fetching release-2.32.10")
+	include(FetchContent)
+	set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+	set(SDL_STATIC ON CACHE BOOL "" FORCE)
+	set(SDL_TEST OFF CACHE BOOL "" FORCE)
+	FetchContent_Declare(SDL2
+		GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+		GIT_TAG release-2.32.10
+		GIT_SHALLOW TRUE)
+	FetchContent_MakeAvailable(SDL2)
+endif()
+
+# The WAP engine (segment 1 of MICRO1.EXE and the end of segment 2)
+set(WAP_SOURCES
+	src/wap/A_pages.c
+	src/wap/B_draw.c
+	src/wap/C_images.c
+	src/wap/D_draw2.c
+	src/wap/E_rooms.c
+	src/wap/F_sprites.c
+	src/wap/sprite_io.c)
+
+# The game (segment 2)
+set(GAME_SOURCES
+	src/game/G_game.c
+	src/game/H_wndproc.c
+	src/game/I_objects.c
+	src/game/crt.c
+	src/game/data.c)
+
+# Windows 3.1 on SDL2: memory, files, resources, windows, messages, GDI, sound, MIDI
+set(SYS_SOURCES
+	src/sys/w16_kernel.c
+	src/sys/w16_user.c
+	src/sys/w16_sound.c
+	src/sys/ui.c
+	src/sys/platform.c)
+
+add_executable(microman WIN32 ${WAP_SOURCES} ${GAME_SOURCES} ${SYS_SOURCES})
+target_include_directories(microman PRIVATE src/sys src/wap src/game)
+
+if(MSVC)
+	target_compile_options(microman PRIVATE /W3 /wd4244 /wd4245 /wd4305 /wd4996 /wd4267 /wd4201)
+	target_compile_definitions(microman PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+	# signed chars and wrapping ints, as on the original compiler
+	target_compile_options(microman PRIVATE -fsigned-char -fwrapv -fno-strict-aliasing
+		-Wall -Wno-unused-function -Wno-parentheses -Wno-format-truncation)
+	if(NOT WIN32)
+		target_link_libraries(microman PRIVATE m)
+	endif()
+endif()
+
+if(MINGW)
+	# no MinGW runtime DLLs needed next to the exe
+	target_link_options(microman PRIVATE -static-libgcc -static)
+elseif(UNIX AND NOT APPLE AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	# only needs the system C library, so it runs on other distros and the Steam Deck
+	target_link_options(microman PRIVATE -static-libgcc)
+endif()
+
+if(TARGET SDL2::SDL2main)
+	target_link_libraries(microman PRIVATE SDL2::SDL2main)
+endif()
+if(TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)
+	target_link_libraries(microman PRIVATE SDL2::SDL2-static)
+else()
+	target_link_libraries(microman PRIVATE SDL2::SDL2)
+	if(WIN32)
+		add_custom_command(TARGET microman POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:microman>)
+	endif()
+endif()

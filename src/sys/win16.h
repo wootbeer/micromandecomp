@@ -115,7 +115,7 @@ typedef struct {
 /* MicroMan only draws 8-bit DIBs with DIB_PAL_COLORS: a header then 256 palette indices */
 typedef struct {
     BITMAPINFOHEADER bmiHeader;
-    WORD bmiColors[256];
+    WORD bmiColors[512];        /* 1024 bytes, as the original: room for 256 RGBQUADs */
 } BITMAPINFO_PAL;
 #pragma pack(pop)
 
@@ -133,6 +133,7 @@ typedef struct {
 #define WM_CLOSE 0x0010
 #define WM_QUERYENDSESSION 0x0011
 #define WM_QUIT 0x0012
+#define WM_QUERYOPEN 0x0013
 #define WM_ERASEBKGND 0x0014
 #define WM_ACTIVATEAPP 0x001C
 #define WM_GETMINMAXINFO 0x0024
@@ -265,6 +266,10 @@ typedef struct {
 #define CS_HREDRAW 0x0002
 #define CS_BYTEALIGNCLIENT 0x1000
 #define CS_BYTEALIGNWINDOW 0x2000
+#define CS_DBLCLKS 0x0008
+#define CS_OWNDC 0x0020
+#define COLOR_APPWORKSPACE 12
+#define HWND_BROADCAST ((HWND)(uintptr_t)0xffff)
 
 /* GetDeviceCaps, GetSystemMetrics */
 #define HORZRES 8
@@ -610,7 +615,8 @@ void WaveMixPump(void);
 #define TIMER_GETMIN w16_TIMER_GETMIN
 #define TIMER_GETMAX w16_TIMER_GETMAX
 BOOL TIMER_EXIST(void);
-BOOL TIMER_INIT(HWND w, UINT ms);
+/* posts WM_TIMER (wParam 0) to w every ms milliseconds; resolution is the timer accuracy asked for */
+BOOL TIMER_INIT(UINT ms, UINT resolution, HWND w);
 void TIMER_DONE(void);
 UINT TIMER_GETMIN(void);
 UINT TIMER_GETMAX(void);

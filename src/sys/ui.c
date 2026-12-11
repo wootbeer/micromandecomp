@@ -1,0 +1,1132 @@
+/* ui.c: the game's menu bar, dialogs and message boxes, drawn by the port in the style of
+ * Windows 3.1 from the EXE's own MENU and DIALOG resources, and driven by keyboard, mouse or
+ * gamepad. The game's dialog procedures get the messages Windows would send them. */
+#include "ui.h"
+#include "font8x16.h"
+#include "w16_int.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* --- drawing ---------------------------------------------------------------------------------- */
+
+#define C_BLACK 0xff000000u
+#define C_WHITE 0xffffffffu
+#define C_FACE 0xffc0c0c0u
+#define C_SHADOW 0xff808080u
+#define C_CAPTION 0xffa6caf0u
+#define C_CAPTION_TEXT 0xff000000u
+#define C_HILITE 0xff000080u
+#define C_GRAY_TEXT 0xff808080u
+#define C_DIM 0x60000000u
+
+static uint32_t *cv;            /* the canvas being drawn */
+
+static void fill(int x, int y, int w, int h, uint32_t c)
+{
+    for (int j = y < 0 ? 0 : y; j < y + h && j < UI_H; j++)
+        for (int i = x < 0 ? 0 : x; i < x + w && i < UI_W; i++)
+            cv[j * UI_W + i] = c;
+}
+
+static void blend(int x, int y, int w, int h, uint32_t c)
+{
+    unsigned a = c >> 24;
+    for (int j = y < 0 ? 0 : y; j < y + h && j < UI_H; j++)
+        for (int i = x < 0 ? 0 : x; i < x + w && i < UI_W; i++) {
+            uint32_t d = cv[j * UI_W + i];
+            unsigned da = d >> 24;
+            unsigned na = a + da * (255 - a) / 255;
+            cv[j * UI_W + i] = na << 24 | (d & 0xffffff);
+            (void)na;
+        }
+}
+
+static void frame(int x, int y, int w, int h, uint32_t c)
+{
+    fill(x, y, w, 1, c);
+    fill(x, y + h - 1, w, 1, c);
+    fill(x, y, 1, h, c);
+    fill(x + w - 1, y, 1, h, c);
+}
+
+static void bevel(int x, int y, int w, int h, int pressed)
+{
+    fill(x, y, w, h, C_FACE);
+    frame(x, y, w, h, C_BLACK);
+    fill(x + 1, y + 1, w - 2, 1, pressed ? C_SHADOW : C_WHITE);
+    fill(x + 1, y + 1, 1, h - 2, pressed ? C_SHADOW : C_WHITE);
+    if (!pressed) {
+        fill(x + 1, y + h - 2, w - 2, 1, C_SHADOW);
+        fill(x + w - 2, y + 1, 1, h - 2, C_SHADOW);
+    }
+}
+
+static int glyph_of(unsigned char ch)
+{
+    if (ch == 0xa9)
+        ch = 'c';
+    if (ch < 32 || ch > 126)
+        ch = '?';
+    return ch - 32;
+}
+
+/* text at (x, y), up to n chars; '&' marks the mnemonic (underlined) */
+static int text_n(int x, int y, const char *s, int n, uint32_t c)
+{
+    int cx = x, ul = 0;
+    for (int k = 0; k < n && s[k]; k++) {
+        unsigned char ch = (unsigned char)s[k];
+        if (ch == '&' && s[k + 1] && s[k + 1] != '&') {
+            ul = 1;
+            continue;
+        }
+        if (ch == '\t')
+            break;
+        const unsigned char *g = font8x16[glyph_of(ch)];
+        for (int row = 0; row < 16; row++)
+            for (int b = 0; b < 8; b++)
+                if (g[row] & (0x80 >> b)) {
+                    int px = cx + b, py = y + row;
+                    if (px >= 0 && px < UI_W && py >= 0 && py < UI_H)
+                        cv[py * UI_W + px] = c;
+                }
+        if (ul) {
+            fill(cx, y + 14, 8, 1, c);
+            ul = 0;
+        }
+        cx += 8;
+    }
+    return cx - x;
+}
+
+static int text_width(const char *s)
+{
+    int n = 0;
+    for (; *s && *s != '\t'; s++)
+        if (!(*s == '&' && s[1] && s[1] != '&'))
+            n++;
+    return n * 8;
+}
+
+static void text(int x, int y, const char *s, uint32_t c) { text_n(x, y, s, 1 << 30, c); }
+
+/* word-wrapped text in a box; align 0 left, 1 centre, 2 right */
+static void text_box(int x, int y, int w, int h, const char *s, int align, uint32_t c)
+{
+    int cols = w / 8 > 0 ? w / 8 : 1;
+    int line = 0;
+    while (*s && (line == 0 || (line + 1) * 16 <= h + 8)) {
+        int n = (int)strlen(s), take = n;
+        if (n > cols) {
+            take = cols;
+            while (take > 0 && s[take] != ' ')
+                take--;
+            if (take == 0)
+                take = cols;
+        }
+        int lw = 0;
+        for (int k = 0; k < take; k++)
+            if (!(s[k] == '&' && s[k + 1] != '&'))
+                lw += 8;
+        int lx = align == 1 ? x + (w - lw) / 2 : align == 2 ? x + w - lw : x;
+        text_n(lx, y + line * 16, s, take, c);
+        s += take;
+        while (*s == ' ')
+            s++;
+        line++;
+    }
+}
+
+/* --- menus ------------------------------------------------------------------------------------ */
+
+typedef struct MenuItem {
+    char text[64];
+    int id;                     /* 0 for a separator or a popup */
+    int flags;                  /* MF_GRAYED, MF_CHECKED */
+    struct MenuItem *sub;
+    int nsub;
+} MenuItem;
+
+typedef struct {
+    struct w16_object obj;
+    MenuItem *bar;
+    int nbar;
+} W16Menu;
+
+static int parse_menu(const uint8_t *b, size_t size, size_t *p, MenuItem **out)
+{
+    int n = 0;
+    MenuItem *items = NULL;
+    while (*p + 2 <= size) {
+        int fl = b[*p] | b[*p + 1] << 8;
+        *p += 2;
+        items = realloc(items, (n + 1) * sizeof *items);
+        MenuItem *it = &items[n++];
+        memset(it, 0, sizeof *it);
+        if (fl & 0x10) {
+            snprintf(it->text, sizeof it->text, "%s", (const char *)b + *p);
+            *p += strlen((const char *)b + *p) + 1;
+            it->nsub = parse_menu(b, size, p, &it->sub);
+        } else {
+            it->id = b[*p] | b[*p + 1] << 8;
+            *p += 2;
+            snprintf(it->text, sizeof it->text, "%s", (const char *)b + *p);
+            *p += strlen((const char *)b + *p) + 1;
+        }
+        it->flags = fl & (MF_GRAYED | MF_DISABLED | MF_CHECKED);
+        if (fl & 0x80)
+            break;
+    }
+    *out = items;
+    return n;
+}
+
+static W16Menu *the_menu;
+
+HMENU ui_load_menu(LPCSTR name)
+{
+    char key[64];
+    if ((uintptr_t)name < 0x10000)
+        snprintf(key, sizeof key, "#%u", (unsigned)(uintptr_t)name);
+    else
+        snprintf(key, sizeof key, "%s", name);
+    const W16Res *r = w16_resource("MENU", key);
+    if (!r)
+        return NULL;
+    W16Menu *m = calloc(1, sizeof *m);
+    m->obj.kind = K_MENU;
+    size_t p = 4;
+    m->nbar = parse_menu(r->data, r->size, &p, &m->bar);
+    if (!the_menu)
+        the_menu = m;
+    return (HMENU)m;
+}
+
+static MenuItem *menu_find(MenuItem *items, int n, int id)
+{
+    for (int i = 0; i < n; i++) {
+        if (items[i].id == id && !items[i].sub)
+            return &items[i];
+        if (items[i].sub) {
+            MenuItem *f = menu_find(items[i].sub, items[i].nsub, id);
+            if (f)
+                return f;
+        }
+    }
+    return NULL;
+}
+
+BOOL CheckMenuItem(HMENU h, UINT id, UINT flags)
+{
+    W16Menu *m = (W16Menu *)h;
+    MenuItem *it = m && m->obj.kind == K_MENU ? menu_find(m->bar, m->nbar, (int)id) : NULL;
+    if (!it)
+        return (BOOL)-1;
+    int old = it->flags & MF_CHECKED;
+    it->flags = (it->flags & ~MF_CHECKED) | (flags & MF_CHECKED);
+    return old;
+}
+
+BOOL EnableMenuItem(HMENU h, UINT id, UINT flags)
+{
+    W16Menu *m = (W16Menu *)h;
+    MenuItem *it = m && m->obj.kind == K_MENU ? menu_find(m->bar, m->nbar, (int)id) : NULL;
+    if (!it)
+        return (BOOL)-1;
+    int old = it->flags & (MF_GRAYED | MF_DISABLED);
+    it->flags = (it->flags & ~(MF_GRAYED | MF_DISABLED)) | (flags & (MF_GRAYED | MF_DISABLED));
+    return old;
+}
+
+static int menu_open = 0;       /* the bar is up */
+static int menu_top = 0;        /* the popup open */
+static int menu_sel = -1;       /* the item picked in it, -1 none */
+
+static int item_usable(const MenuItem *it) { return it->id && !(it->flags & (MF_GRAYED | MF_DISABLED)); }
+
+static void menu_close(int send)
+{
+    menu_open = 0;
+    HWND w = (HWND)w16_main_window();
+    if (send && w)
+        SendMessage(w, WM_MENUSELECT, 0, MAKELONG(0xFFFF, 0));
+}
+
+void ui_open_menu(void)
+{
+    if (!the_menu || menu_open)
+        return;
+    HWND w = (HWND)w16_main_window();
+    if (w) {
+        SendMessage(w, WM_INITMENU, (WPARAM)(uintptr_t)0, 0);
+        SendMessage(w, WM_MENUSELECT, 0, MAKELONG(0x10, 0));
+    }
+    menu_open = 1;
+    menu_top = 0;
+    menu_sel = -1;
+    w16_keys_release_all();
+}
+
+static void menu_step(int d)
+{
+    MenuItem *pop = &the_menu->bar[menu_top];
+    for (int k = 0; k < pop->nsub; k++) {
+        menu_sel = (menu_sel + d + pop->nsub + (menu_sel < 0 && d < 0 ? 1 : 0)) % pop->nsub;
+        if (pop->sub[menu_sel].id)
+            return;
+    }
+}
+
+static void menu_choose(void)
+{
+    MenuItem *pop = &the_menu->bar[menu_top];
+    if (menu_sel < 0 || menu_sel >= pop->nsub || !item_usable(&pop->sub[menu_sel]))
+        return;
+    int id = pop->sub[menu_sel].id;
+    menu_close(1);
+    w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)id, 0);
+}
+
+static int menu_bar_x(int i)
+{
+    int x = 4;
+    for (int k = 0; k < i; k++)
+        x += text_width(the_menu->bar[k].text) + 16;
+    return x;
+}
+
+static void menu_popup_rect(int *x, int *y, int *w, int *h)
+{
+    MenuItem *pop = &the_menu->bar[menu_top];
+    int tw = 0;
+    for (int i = 0; i < pop->nsub; i++) {
+        const char *t = pop->sub[i].text, *tab = strchr(t, '\t');
+        int a = text_width(t) + (tab ? 24 + (int)strlen(tab + 1) * 8 : 0);
+        if (a > tw)
+            tw = a;
+    }
+    *x = menu_bar_x(menu_top);
+    *y = 22;
+    *w = tw + 40;
+    *h = 0;
+    for (int i = 0; i < pop->nsub; i++)
+        *h += pop->sub[i].id ? 20 : 8;
+    *h += 4;
+    if (*x + *w > UI_W)
+        *x = UI_W - *w;
+}
+
+static void menu_draw(void)
+{
+    fill(0, 0, UI_W, 22, C_WHITE);
+    fill(0, 22, UI_W, 1, C_BLACK);
+    for (int i = 0; i < the_menu->nbar; i++) {
+        int x = menu_bar_x(i), w = text_width(the_menu->bar[i].text) + 16;
+        if (i == menu_top) {
+            fill(x, 1, w, 21, C_HILITE);
+            text(x + 8, 3, the_menu->bar[i].text, C_WHITE);
+        } else {
+            text(x + 8, 3, the_menu->bar[i].text, C_BLACK);
+        }
+    }
+    int px, py, pw, ph;
+    menu_popup_rect(&px, &py, &pw, &ph);
+    fill(px, py, pw, ph, C_WHITE);
+    frame(px, py, pw, ph, C_BLACK);
+    fill(px + pw, py + 3, 2, ph, C_SHADOW);
+    fill(px + 3, py + ph, pw, 2, C_SHADOW);
+    MenuItem *pop = &the_menu->bar[menu_top];
+    int y = py + 2;
+    for (int i = 0; i < pop->nsub; i++) {
+        MenuItem *it = &pop->sub[i];
+        if (!it->id) {
+            fill(px + 1, y + 3, pw - 2, 1, C_BLACK);
+            y += 8;
+            continue;
+        }
+        uint32_t c = (it->flags & (MF_GRAYED | MF_DISABLED)) ? C_GRAY_TEXT : C_BLACK;
+        if (i == menu_sel) {
+            fill(px + 2, y, pw - 4, 20, C_HILITE);
+            if (c == C_BLACK)
+                c = C_WHITE;
+        }
+        if (it->flags & MF_CHECKED) {
+            /* a check mark */
+            for (int k = 0; k < 3; k++)
+                fill(px + 6 + k, y + 10 + k, 2, 2, c);
+            for (int k = 0; k < 6; k++)
+                fill(px + 9 + k, y + 11 - k, 2, 2, c);
+        }
+        text(px + 20, y + 2, it->text, c);
+        const char *tab = strchr(it->text, '\t');
+        if (tab)
+            text(px + pw - 12 - (int)strlen(tab + 1) * 8, y + 2, tab + 1, c);
+        y += 20;
+    }
+}
+
+static int menu_key(int vk)
+{
+    switch (vk) {
+    case VK_LEFT:
+        menu_top = (menu_top + the_menu->nbar - 1) % the_menu->nbar;
+        menu_sel = -1;
+        menu_step(1);
+        break;
+    case VK_RIGHT:
+        menu_top = (menu_top + 1) % the_menu->nbar;
+        menu_sel = -1;
+        menu_step(1);
+        break;
+    case VK_UP: menu_step(-1); break;
+    case VK_DOWN: menu_step(1); break;
+    case VK_RETURN:
+    case VK_SPACE: menu_choose(); break;
+    case VK_ESCAPE:
+    case VK_F10:
+    case VK_MENU: menu_close(1); break;
+    default: {
+        /* a mnemonic letter */
+        MenuItem *pop = &the_menu->bar[menu_top];
+        for (int i = 0; i < pop->nsub; i++) {
+            const char *a = strchr(pop->sub[i].text, '&');
+            if (a && (a[1] & ~0x20) == vk && item_usable(&pop->sub[i])) {
+                menu_sel = i;
+                menu_choose();
+                break;
+            }
+        }
+    }
+    }
+    return 1;
+}
+
+static int menu_mouse(int x, int y, int down)
+{
+    if (y < 22) {
+        if (down)
+            for (int i = 0; i < the_menu->nbar; i++)
+                if (x >= menu_bar_x(i) && x < menu_bar_x(i + 1)) {
+                    menu_top = i;
+                    menu_sel = -1;
+                }
+        return 1;
+    }
+    int px, py, pw, ph;
+    menu_popup_rect(&px, &py, &pw, &ph);
+    if (x < px || x >= px + pw || y < py || y >= py + ph) {
+        if (down)
+            menu_close(1);
+        return 1;
+    }
+    MenuItem *pop = &the_menu->bar[menu_top];
+    int iy = py + 2;
+    for (int i = 0; i < pop->nsub; i++) {
+        int h = pop->sub[i].id ? 20 : 8;
+        if (y >= iy && y < iy + h && pop->sub[i].id) {
+            menu_sel = i;
+            if (!down)
+                menu_choose();
+        }
+        iy += h;
+    }
+    return 1;
+}
+
+/* --- dialogs ---------------------------------------------------------------------------------- */
+
+enum { CT_BUTTON, CT_DEFBUTTON, CT_CHECK, CT_RADIO, CT_GROUP, CT_EDIT, CT_STATIC, CT_FRAME, CT_ICON };
+
+typedef struct {
+    struct w16_object obj;      /* K_WINDOW: a control is a window to the game */
+    int type;
+    int id;
+    int x, y, w, h;             /* canvas pixels */
+    DWORD style;
+    char text[256];
+    int checked;
+    int readonly;
+    int limit;
+    int align;
+    int group;                  /* WS_GROUP: starts a group of radio buttons */
+} Control;
+
+typedef struct Dialog {
+    struct w16_object obj;
+    DLGPROC proc;
+    char caption[128];
+    int x, y, w, h;
+    Control *ctl;
+    int nctl;
+    int focus;
+    int ended, result;
+    int pressed;                /* the button held by the mouse, -1 none */
+    struct Dialog *prev;
+} Dialog;
+
+static Dialog *dlg;             /* the top one; dialogs nest */
+
+/* dialog units to canvas pixels */
+#define DUX(v) ((v) * 2)
+#define DUY(v) ((v) * 17 / 10)
+
+static int focusable(const Control *c)
+{
+    return c->type == CT_BUTTON || c->type == CT_DEFBUTTON || c->type == CT_CHECK ||
+           c->type == CT_RADIO || (c->type == CT_EDIT && !c->readonly);
+}
+
+static Dialog *dialog_of(HWND h, Control **ctl)
+{
+    *ctl = NULL;
+    for (Dialog *d = dlg; d; d = d->prev) {
+        if ((HWND)d == h)
+            return d;
+        for (int i = 0; i < d->nctl; i++)
+            if ((HWND)&d->ctl[i] == h) {
+                *ctl = &d->ctl[i];
+                return d;
+            }
+    }
+    return NULL;
+}
+
+int ui_is_dialog(HWND h)
+{
+    Control *c;
+    return dialog_of(h, &c) != NULL;
+}
+
+static const char *rd_str(const uint8_t *b, size_t *p, char *out, size_t size, int *num)
+{
+    if (num)
+        *num = -1;
+    if (b[*p] == 0xff) {
+        if (num)
+            *num = b[*p + 1] | b[*p + 2] << 8;
+        if (out)
+            snprintf(out, size, "#%d", b[*p + 1] | b[*p + 2] << 8);
+        *p += 3;
+        return out;
+    }
+    const char *s = (const char *)b + *p;
+    if (out)
+        snprintf(out, size, "%s", s);
+    *p += strlen(s) + 1;
+    return out;
+}
+
+static Dialog *dialog_build(const W16Res *r)
+{
+    const uint8_t *b = r->data;
+    Dialog *d = calloc(1, sizeof *d);
+    d->obj.kind = K_WINDOW;
+    DWORD style = b[0] | b[1] << 8 | (DWORD)b[2] << 16 | (DWORD)b[3] << 24;
+    int n = b[4];
+    int w = b[9] | b[10] << 8, h = b[11] | b[12] << 8;
+    size_t p = 13;
+    rd_str(b, &p, NULL, 0, NULL);                       /* menu */
+    rd_str(b, &p, NULL, 0, NULL);                       /* class */
+    rd_str(b, &p, d->caption, sizeof d->caption, NULL);
+    if (style & 0x40) {                                 /* DS_SETFONT */
+        p += 2;
+        rd_str(b, &p, NULL, 0, NULL);
+    }
+    d->w = DUX(w) + 2;
+    d->h = DUY(h) + 22;
+    if (d->w > UI_W)
+        d->w = UI_W;
+    if (d->h > UI_H)
+        d->h = UI_H;
+    d->x = (UI_W - d->w) / 2;
+    d->y = (UI_H - d->h) / 2;
+    d->ctl = calloc(n ? n : 1, sizeof *d->ctl);
+    d->pressed = -1;
+    d->focus = -1;
+    for (int i = 0; i < n; i++) {
+        Control *c = &d->ctl[d->nctl++];
+        c->obj.kind = K_WINDOW;
+        int cx = b[p] | b[p + 1] << 8, cy = b[p + 2] | b[p + 3] << 8;
+        int cw = b[p + 4] | b[p + 5] << 8, ch = b[p + 6] | b[p + 7] << 8;
+        c->id = (int16_t)(b[p + 8] | b[p + 9] << 8);
+        c->style = b[p + 10] | b[p + 11] << 8 | (DWORD)b[p + 12] << 16 | (DWORD)b[p + 13] << 24;
+        p += 14;
+        char cls[32] = "";
+        int klass = 0;
+        if (b[p] & 0x80) {
+            klass = b[p++];
+        } else {
+            rd_str(b, &p, cls, sizeof cls, NULL);
+            if (!strcasecmp(cls, "button")) klass = 0x80;
+            else if (!strcasecmp(cls, "edit")) klass = 0x81;
+            else if (!strcasecmp(cls, "static")) klass = 0x82;
+        }
+        int num;
+        rd_str(b, &p, c->text, sizeof c->text, &num);
+        p += 1 + b[p];
+        c->x = d->x + 1 + DUX(cx);
+        c->y = d->y + 21 + DUY(cy);
+        c->w = DUX(cw);
+        c->h = DUY(ch);
+        c->group = (c->style & 0x00020000) != 0;
+        int bs = c->style & 0xf;
+        if (klass == 0x80) {
+            c->type = bs == 1 ? CT_DEFBUTTON : bs == 2 || bs == 3 ? CT_CHECK
+                    : bs == 4 || bs == 9 ? CT_RADIO : bs == 7 ? CT_GROUP : CT_BUTTON;
+        } else if (klass == 0x81) {
+            c->type = CT_EDIT;
+            c->readonly = (c->style & 0x0800) != 0;
+            c->text[0] = 0;
+            c->limit = 255;
+        } else {
+            c->type = bs == 3 ? CT_ICON : bs >= 4 && bs <= 9 ? CT_FRAME : CT_STATIC;
+            c->align = bs <= 2 ? bs : 0;
+        }
+        if (d->focus < 0 && focusable(c) && c->type != CT_EDIT)
+            d->focus = d->nctl - 1;
+    }
+    for (int i = 0; i < d->nctl && d->focus < 0; i++)
+        if (focusable(&d->ctl[i]))
+            d->focus = i;
+    return d;
+}
+
+static void dialog_command(Dialog *d, int id, int notify)
+{
+    Control *c = NULL;
+    for (int i = 0; i < d->nctl; i++)
+        if (d->ctl[i].id == id)
+            c = &d->ctl[i];
+    if (d->proc)
+        d->proc((HWND)d, WM_COMMAND, (WPARAM)id, MAKELONG((uintptr_t)c & 0xffff, notify));
+}
+
+static void dialog_click(Dialog *d, int i)
+{
+    Control *c = &d->ctl[i];
+    if (c->type == CT_RADIO && (c->style & 0xf) == 9) {
+        /* an auto radio button: the others of its group go off */
+        int start = i, end = i;
+        while (start > 0 && !d->ctl[start].group && d->ctl[start - 1].type == CT_RADIO)
+            start--;
+        while (end + 1 < d->nctl && d->ctl[end + 1].type == CT_RADIO && !d->ctl[end + 1].group)
+            end++;
+        for (int k = start; k <= end; k++)
+            d->ctl[k].checked = 0;
+        c->checked = 1;
+    } else if (c->type == CT_CHECK && (c->style & 0xf) == 3) {
+        c->checked = !c->checked;
+    }
+    dialog_command(d, c->id, 0);
+}
+
+static void dialog_default(Dialog *d)
+{
+    if (d->focus >= 0 && (d->ctl[d->focus].type == CT_BUTTON || d->ctl[d->focus].type == CT_DEFBUTTON)) {
+        dialog_click(d, d->focus);
+        return;
+    }
+    for (int i = 0; i < d->nctl; i++)
+        if (d->ctl[i].type == CT_DEFBUTTON) {
+            dialog_click(d, i);
+            return;
+        }
+    dialog_command(d, IDOK, 0);
+}
+
+int DialogBox(HINSTANCE inst, LPCSTR name, HWND owner, DLGPROC proc)
+{
+    (void)inst;
+    (void)owner;
+    char key[64];
+    if ((uintptr_t)name < 0x10000)
+        snprintf(key, sizeof key, "#%u", (unsigned)(uintptr_t)name);
+    else
+        snprintf(key, sizeof key, "%s", name);
+    const W16Res *r = w16_resource("DIALOG", key);
+    if (!r) {
+        plat_log("dialog %s not found", key);
+        return -1;
+    }
+    Dialog *d = dialog_build(r);
+    d->proc = proc;
+    d->prev = dlg;
+    dlg = d;
+    if (menu_open)
+        menu_close(1);
+    w16_keys_release_all();
+    int f = d->focus;
+    if (proc && proc((HWND)d, WM_INITDIALOG, (WPARAM)(uintptr_t)(f >= 0 ? &d->ctl[f] : NULL), 0) &&
+        d->focus < 0)
+        d->focus = f;
+    while (!d->ended)
+        w16_pump_once();
+    int result = d->result;
+    dlg = d->prev;
+    free(d->ctl);
+    d->obj.kind = K_NONE;
+    free(d);
+    return result;
+}
+
+void EndDialog(HWND h, int result)
+{
+    Control *c;
+    Dialog *d = dialog_of(h, &c);
+    if (d && !c) {
+        d->ended = 1;
+        d->result = result;
+    }
+}
+
+HWND GetDlgItem(HWND h, int id)
+{
+    Control *c;
+    Dialog *d = dialog_of(h, &c);
+    if (!d)
+        return NULL;
+    for (int i = 0; i < d->nctl; i++)
+        if (d->ctl[i].id == (int16_t)id)
+            return (HWND)&d->ctl[i];
+    return NULL;
+}
+
+void SetDlgItemText(HWND h, int id, LPCSTR s)
+{
+    Control *c = (Control *)GetDlgItem(h, id);
+    if (c)
+        snprintf(c->text, sizeof c->text, "%s", s ? s : "");
+}
+
+int GetDlgItemText(HWND h, int id, LPSTR buf, int size)
+{
+    Control *c = (Control *)GetDlgItem(h, id);
+    if (!c || size <= 0)
+        return 0;
+    snprintf(buf, size, "%s", c->text);
+    return (int)strlen(buf);
+}
+
+BOOL CheckDlgButton(HWND h, int id, UINT check)
+{
+    Control *c = (Control *)GetDlgItem(h, id);
+    if (c)
+        c->checked = check != 0;
+    return c != NULL;
+}
+
+UINT IsDlgButtonChecked(HWND h, int id)
+{
+    Control *c = (Control *)GetDlgItem(h, id);
+    return c ? (UINT)c->checked : 0;
+}
+
+LRESULT ui_dialog_message(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    Control *c;
+    Dialog *d = dialog_of(h, &c);
+    if (!d)
+        return 0;
+    if (c) {
+        switch (msg) {
+        case EM_LIMITTEXT: c->limit = wp ? (int)wp : 255; return 0;
+        case BM_SETCHECK: c->checked = wp != 0; return 0;
+        case WM_SETFOCUS: break;
+        }
+        return 0;
+    }
+    return d->proc ? d->proc(h, msg, wp, lp) : 0;
+}
+
+/* SetFocus on a control moves the dialog's focus */
+void ui_focus(HWND h)
+{
+    Control *c;
+    Dialog *d = dialog_of(h, &c);
+    if (d && c)
+        d->focus = (int)(c - d->ctl);
+}
+
+static void dialog_move_focus(Dialog *d, int dir)
+{
+    for (int k = 0; k < d->nctl; k++) {
+        d->focus = (d->focus + dir + d->nctl) % d->nctl;
+        if (focusable(&d->ctl[d->focus]))
+            return;
+    }
+}
+
+static int dialog_key(Dialog *d, int vk)
+{
+    Control *f = d->focus >= 0 ? &d->ctl[d->focus] : NULL;
+    switch (vk) {
+    case VK_TAB:
+        dialog_move_focus(d, w16_key_is_down(VK_SHIFT) ? -1 : 1);
+        return 1;
+    case VK_UP:
+    case VK_LEFT:
+        dialog_move_focus(d, -1);
+        if (d->focus >= 0 && d->ctl[d->focus].type == CT_RADIO)
+            dialog_click(d, d->focus);
+        return 1;
+    case VK_DOWN:
+    case VK_RIGHT:
+        dialog_move_focus(d, 1);
+        if (d->focus >= 0 && d->ctl[d->focus].type == CT_RADIO)
+            dialog_click(d, d->focus);
+        return 1;
+    case VK_RETURN:
+        dialog_default(d);
+        return 1;
+    case VK_ESCAPE:
+        dialog_command(d, IDCANCEL, 0);
+        return 1;
+    case VK_SPACE:
+        if (f && f->type != CT_EDIT) {
+            dialog_click(d, d->focus);
+            return 1;
+        }
+        return 0;
+    case VK_BACK:
+        if (f && f->type == CT_EDIT && !f->readonly && f->text[0])
+            f->text[strlen(f->text) - 1] = 0;
+        return 1;
+    }
+    return 1;
+}
+
+static void dialog_text(Dialog *d, const char *s)
+{
+    Control *f = d->focus >= 0 ? &d->ctl[d->focus] : NULL;
+    if (!f || f->type != CT_EDIT || f->readonly)
+        return;
+    for (; *s; s++) {
+        unsigned char ch = (unsigned char)*s;
+        size_t n = strlen(f->text);
+        if (ch >= 32 && ch < 127 && (int)n < f->limit && n + 1 < sizeof f->text) {
+            f->text[n] = (char)ch;
+            f->text[n + 1] = 0;
+        }
+    }
+}
+
+static int dialog_hit(Dialog *d, int x, int y)
+{
+    for (int i = d->nctl - 1; i >= 0; i--) {
+        Control *c = &d->ctl[i];
+        if (focusable(c) && x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h)
+            return i;
+    }
+    return -1;
+}
+
+static int dialog_mouse(Dialog *d, int x, int y, int down)
+{
+    int i = dialog_hit(d, x, y);
+    if (down) {
+        d->pressed = i;
+        if (i >= 0)
+            d->focus = i;
+    } else {
+        if (i >= 0 && i == d->pressed && d->ctl[i].type != CT_EDIT)
+            dialog_click(d, i);
+        d->pressed = -1;
+    }
+    return 1;
+}
+
+static void dialog_draw(Dialog *d, int top)
+{
+    if (top)
+        blend(0, 0, UI_W, UI_H, C_DIM);
+    fill(d->x + 4, d->y + 4, d->w, d->h, 0x80000000u);
+    fill(d->x, d->y, d->w, d->h, C_WHITE);
+    frame(d->x, d->y, d->w, d->h, C_BLACK);
+    fill(d->x + 1, d->y + 1, d->w - 2, 19, C_CAPTION);
+    fill(d->x + 1, d->y + 20, d->w - 2, 1, C_BLACK);
+    text(d->x + (d->w - text_width(d->caption)) / 2, d->y + 3, d->caption, C_CAPTION_TEXT);
+    for (int i = 0; i < d->nctl; i++) {
+        Control *c = &d->ctl[i];
+        int fx = i == d->focus;
+        switch (c->type) {
+        case CT_BUTTON:
+        case CT_DEFBUTTON: {
+            int pressed = d->pressed == i;
+            bevel(c->x, c->y, c->w, c->h, pressed);
+            if (c->type == CT_DEFBUTTON || fx)
+                frame(c->x - 1, c->y - 1, c->w + 2, c->h + 2, C_BLACK);
+            int tw = text_width(c->text);
+            text(c->x + (c->w - tw) / 2 + pressed, c->y + (c->h - 16) / 2 + pressed, c->text, C_BLACK);
+            if (fx)
+                frame(c->x + 4, c->y + 3, c->w - 8, c->h - 6, C_SHADOW);
+            break;
+        }
+        case CT_CHECK:
+        case CT_RADIO: {
+            int by = c->y + (c->h - 12) / 2;
+            fill(c->x, by, 12, 12, C_WHITE);
+            frame(c->x, by, 12, 12, C_BLACK);
+            if (c->checked)
+                fill(c->x + 3, by + 3, 6, 6, C_BLACK);
+            text(c->x + 18, c->y + (c->h - 16) / 2, c->text, C_BLACK);
+            if (fx)
+                frame(c->x + 16, c->y + (c->h - 16) / 2 - 1, text_width(c->text) + 4, 18, C_SHADOW);
+            break;
+        }
+        case CT_GROUP:
+            frame(c->x, c->y + 7, c->w, c->h - 7, C_BLACK);
+            if (c->text[0]) {
+                fill(c->x + 6, c->y, text_width(c->text) + 4, 16, C_WHITE);
+                text(c->x + 8, c->y, c->text, C_BLACK);
+            }
+            break;
+        case CT_EDIT:
+            fill(c->x, c->y, c->w, c->h, C_WHITE);
+            frame(c->x, c->y, c->w, c->h, fx ? C_HILITE : C_BLACK);
+            text_n(c->x + 3, c->y + (c->h - 16) / 2, c->text, (c->w - 6) / 8, C_BLACK);
+            if (fx && !c->readonly) {
+                int cx = c->x + 3 + (int)strlen(c->text) * 8;
+                if (cx < c->x + c->w - 2 && (plat_ticks() / 400) % 2)
+                    fill(cx, c->y + 2, 1, c->h - 4, C_BLACK);
+            }
+            break;
+        case CT_STATIC:
+            text_box(c->x, c->y, c->w, c->h, c->text, c->align, C_BLACK);
+            break;
+        case CT_FRAME:
+            if (c->w > 1 && c->h > 1)
+                frame(c->x, c->y, c->w, c->h, C_BLACK);
+            else
+                fill(c->x, c->y, c->w > 0 ? c->w : 1, c->h > 0 ? c->h : 1, C_BLACK);
+            break;
+        case CT_ICON:
+            break;
+        }
+    }
+}
+
+/* --- message boxes ---------------------------------------------------------------------------- */
+
+typedef struct {
+    char text[512];
+    char caption[128];
+    int buttons[3];
+    int nbuttons;
+    int focus;
+    int result;
+} MsgBox;
+
+static MsgBox *mbox;
+
+static const char *button_name(int id)
+{
+    switch (id) {
+    case IDOK: return "OK";
+    case IDCANCEL: return "Cancel";
+    case IDYES: return "&Yes";
+    case IDNO: return "&No";
+    }
+    return "?";
+}
+
+static void mbox_rect(int *x, int *y, int *w, int *h)
+{
+    int tw = text_width(mbox->text), lines = 1;
+    if (tw > 440) {
+        lines = (tw + 439) / 440 + 1;
+        tw = 440;
+    }
+    int bw = mbox->nbuttons * 90;
+    *w = (tw > bw ? tw : bw) + 48;
+    if (*w < 240)
+        *w = 240;
+    *h = 22 + 16 + lines * 16 + 16 + 30 + 12;
+    *x = (UI_W - *w) / 2;
+    *y = (UI_H - *h) / 2;
+}
+
+static void mbox_button_rect(int i, int *bx, int *by)
+{
+    int x, y, w, h;
+    mbox_rect(&x, &y, &w, &h);
+    int total = mbox->nbuttons * 90 - 10;
+    *bx = x + (w - total) / 2 + i * 90;
+    *by = y + h - 40;
+}
+
+int ui_message_box(LPCSTR txt, LPCSTR caption, UINT type)
+{
+    MsgBox m;
+    memset(&m, 0, sizeof m);
+    snprintf(m.text, sizeof m.text, "%s", txt ? txt : "");
+    snprintf(m.caption, sizeof m.caption, "%s", caption ? caption : "");
+    switch (type & 0xf) {
+    case MB_OKCANCEL: m.buttons[0] = IDOK; m.buttons[1] = IDCANCEL; m.nbuttons = 2; break;
+    case MB_YESNOCANCEL: m.buttons[0] = IDYES; m.buttons[1] = IDNO; m.buttons[2] = IDCANCEL; m.nbuttons = 3; break;
+    case MB_YESNO: m.buttons[0] = IDYES; m.buttons[1] = IDNO; m.nbuttons = 2; break;
+    default: m.buttons[0] = IDOK; m.nbuttons = 1;
+    }
+    m.focus = (type & MB_DEFBUTTON2) && m.nbuttons > 1 ? 1 : 0;
+    MsgBox *prev = mbox;
+    mbox = &m;
+    if (menu_open)
+        menu_close(1);
+    w16_keys_release_all();
+    plat_log("message box: %s: %s", m.caption, m.text);
+    while (!m.result)
+        w16_pump_once();
+    mbox = prev;
+    return m.result;
+}
+
+static int mbox_key(int vk)
+{
+    switch (vk) {
+    case VK_LEFT:
+    case VK_UP: mbox->focus = (mbox->focus + mbox->nbuttons - 1) % mbox->nbuttons; break;
+    case VK_RIGHT:
+    case VK_DOWN:
+    case VK_TAB: mbox->focus = (mbox->focus + 1) % mbox->nbuttons; break;
+    case VK_RETURN:
+    case VK_SPACE: mbox->result = mbox->buttons[mbox->focus]; break;
+    case VK_ESCAPE:
+        for (int i = 0; i < mbox->nbuttons; i++)
+            if (mbox->buttons[i] == IDCANCEL || mbox->buttons[i] == IDNO || mbox->nbuttons == 1)
+                mbox->result = mbox->buttons[i];
+        break;
+    case 'Y':
+    case 'N':
+        for (int i = 0; i < mbox->nbuttons; i++)
+            if (mbox->buttons[i] == (vk == 'Y' ? IDYES : IDNO))
+                mbox->result = mbox->buttons[i];
+        break;
+    }
+    return 1;
+}
+
+static int mbox_mouse(int x, int y, int down)
+{
+    if (down)
+        return 1;
+    for (int i = 0; i < mbox->nbuttons; i++) {
+        int bx, by;
+        mbox_button_rect(i, &bx, &by);
+        if (x >= bx && x < bx + 80 && y >= by && y < by + 26)
+            mbox->result = mbox->buttons[i];
+    }
+    return 1;
+}
+
+static void mbox_draw(void)
+{
+    int x, y, w, h;
+    mbox_rect(&x, &y, &w, &h);
+    blend(0, 0, UI_W, UI_H, C_DIM);
+    fill(x + 4, y + 4, w, h, 0x80000000u);
+    fill(x, y, w, h, C_WHITE);
+    frame(x, y, w, h, C_BLACK);
+    fill(x + 1, y + 1, w - 2, 19, C_CAPTION);
+    fill(x + 1, y + 20, w - 2, 1, C_BLACK);
+    text(x + (w - text_width(mbox->caption)) / 2, y + 3, mbox->caption, C_CAPTION_TEXT);
+    text_box(x + 24, y + 22 + 16, w - 48, h - 90, mbox->text, 1, C_BLACK);
+    for (int i = 0; i < mbox->nbuttons; i++) {
+        int bx, by;
+        mbox_button_rect(i, &bx, &by);
+        bevel(bx, by, 80, 26, 0);
+        if (i == mbox->focus) {
+            frame(bx - 1, by - 1, 82, 28, C_BLACK);
+            frame(bx + 4, by + 3, 72, 20, C_SHADOW);
+        }
+        const char *n = button_name(mbox->buttons[i]);
+        text(bx + (80 - text_width(n)) / 2, by + 5, n, C_BLACK);
+    }
+}
+
+/* --- the status line DrawText leaves (the speed test) ------------------------------------------- */
+
+static char status[128];
+static uint32_t status_until;
+
+void ui_status_text(LPCSTR s)
+{
+    snprintf(status, sizeof status, "%s", s ? s : "");
+    status_until = plat_ticks() + 1500;
+}
+
+/* --- from the platform ------------------------------------------------------------------------ */
+
+int ui_active(void) { return menu_open || dlg != NULL || mbox != NULL; }
+
+int ui_key_char(int vk)
+{
+    if (vk >= 'A' && vk <= 'Z') {
+        if (w16_key_is_down(VK_CONTROL))
+            return vk - 'A' + 1;
+        return w16_key_is_down(VK_SHIFT) ? vk : vk + 32;
+    }
+    if (vk >= '0' && vk <= '9')
+        return vk;
+    if (vk == VK_SPACE || vk == VK_RETURN || vk == VK_BACK || vk == VK_ESCAPE || vk == VK_TAB)
+        return vk;
+    return 0;
+}
+
+int ui_key(int vk, int down)
+{
+    if (!down)
+        return ui_active();
+    if (mbox)
+        return mbox_key(vk);
+    if (dlg)
+        return dialog_key(dlg, vk);
+    if (menu_open)
+        return menu_key(vk);
+    return 0;
+}
+
+void ui_text(const char *s)
+{
+    if (!mbox && dlg)
+        dialog_text(dlg, s);
+}
+
+int ui_mouse(int x, int y, int button, int down)
+{
+    (void)button;
+    if (mbox)
+        return mbox_mouse(x, y, down);
+    if (dlg)
+        return dialog_mouse(dlg, x, y, down);
+    if (menu_open)
+        return menu_mouse(x, y, down);
+    return 0;
+}
+
+int ui_render(uint32_t *argb)
+{
+    int any = ui_active() || (status[0] && (int32_t)(status_until - plat_ticks()) > 0);
+    if (!any)
+        return 0;
+    cv = argb;
+    memset(cv, 0, sizeof(uint32_t) * UI_W * UI_H);
+    if (dlg) {
+        /* the dialogs under the top one too */
+        Dialog *stack[8];
+        int n = 0;
+        for (Dialog *d = dlg; d && n < 8; d = d->prev)
+            stack[n++] = d;
+        for (int i = n - 1; i >= 0; i--)
+            dialog_draw(stack[i], i == 0);
+    }
+    if (menu_open && the_menu)
+        menu_draw();
+    if (mbox)
+        mbox_draw();
+    if (!ui_active() && status[0]) {
+        int w = text_width(status) + 16;
+        fill((UI_W - w) / 2, UI_H - 40, w, 22, 0xc0000000u);
+        text((UI_W - w) / 2 + 8, UI_H - 37, status, C_WHITE);
+    }
+    return 1;
+}
