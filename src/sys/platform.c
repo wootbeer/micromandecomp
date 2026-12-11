@@ -141,7 +141,14 @@ void plat_setting_value(int i, char *buf, size_t size)
     }
 }
 
-int plat_setting_editable(int i) { return i >= 0 && i < SET_MUSIC; }
+int plat_setting_editable(int i)
+{
+#ifdef __ANDROID__
+    if (i == SET_DISPLAY)
+        return 0;               /* always full screen */
+#endif
+    return i >= 0 && i < SET_MUSIC;
+}
 
 static int step_volume(int v, int dir)
 {
@@ -927,6 +934,9 @@ int main(int argc, char **argv)
     load_settings();
     if (fs >= 0)
         cfg.fullscreen = fs;
+#ifdef __ANDROID__
+    cfg.fullscreen = 1;         /* a phone or tablet: always the whole screen */
+#endif
     if (sf_arg)
         snprintf(cfg.sound.soundfont, sizeof cfg.sound.soundfont, "%s", sf_arg);
     sound_configure(&cfg.sound);

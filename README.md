@@ -52,8 +52,8 @@ cmake --build build --config Release
 - **Android** (5.0 and later): `cd android`, then `./gradlew assembleRelease` (needs the Android SDK
   with NDK 26.3 and CMake 3.22.1; Android Studio installs them if you open the `android` folder).
   The APK is `android/app/build/outputs/apk/release/app-release.apk`. On first start the app asks
-  for your MicroMan zip, the MICRO1 files, or their folder, and copies them in; after that it starts
-  straight into the game. Touch the screen for the on-screen controls, or use a gamepad or keyboard.
+  for your MicroMan zip, the MICRO1 files, or their folder (or share the zip to it from a file
+  manager), and copies them in; after that it starts straight into the game. Touch the screen for the on-screen controls, or use a gamepad or keyboard.
 
 Every push is built for Linux, Windows and Android by GitHub Actions
 (`.github/workflows/build.yml`); the programs are under the run's Artifacts.

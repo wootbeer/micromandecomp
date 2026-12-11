@@ -112,6 +112,23 @@ public class SetupActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         setContentView(scroll);
+
+        /* the zip or the files shared to the app (Share > MicroMan) */
+        Intent in = getIntent();
+        List<Uri> shared = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(in.getAction())) {
+            Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u == null)
+                u = in.getData();
+            if (u != null)
+                shared.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(in.getAction())) {
+            List<Uri> l = in.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null)
+                shared.addAll(l);
+        }
+        if (!shared.isEmpty())
+            importUris(shared, false);
     }
 
     void startGame() {
@@ -134,7 +151,10 @@ public class SetupActivity extends Activity {
         } else if (data.getData() != null) {
             uris.add(data.getData());
         }
-        final boolean tree = request == PICK_FOLDER;
+        importUris(uris, request == PICK_FOLDER);
+    }
+
+    void importUris(final List<Uri> uris, final boolean tree) {
         status.setText("Copying...");
         new Thread(new Runnable() {
             public void run() {
@@ -196,23 +216,23 @@ public class SetupActivity extends Activity {
 
     void copyPicked(Uri u) throws IOException {
         String name = displayName(u);
-        if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-            InputStream in = getContentResolver().openInputStream(u);
-            try {
-                unzip(in, 0);
-            } finally {
-                in.close();
-            }
-            return;
-        }
         String keep = wanted(name);
-        if (keep != null) {
-            InputStream in = getContentResolver().openInputStream(u);
-            try {
+        InputStream in = new java.io.BufferedInputStream(getContentResolver().openInputStream(u));
+        try {
+            if (keep != null) {
                 save(in, keep);
-            } finally {
-                in.close();
+                return;
             }
+            /* a zip, by its name or its first bytes ("PK\3\4") */
+            in.mark(4);
+            byte[] sig = new byte[4];
+            int n = in.read(sig);
+            in.reset();
+            if (name.toLowerCase(Locale.ROOT).endsWith(".zip")
+                || (n == 4 && sig[0] == 'P' && sig[1] == 'K' && sig[2] == 3 && sig[3] == 4))
+                unzip(in, 0);
+        } finally {
+            in.close();
         }
     }
 
