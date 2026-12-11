@@ -18,9 +18,24 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(MICROMAN_FETCH_SDL2 "Download and build SDL2 if it isn't found" ON)
+# For a program to hand out: SDL2 built in, whatever the system has (the CI builds do this), so it
+# needs nothing installed. The Linux build then only needs the C library; SDL loads X11, Wayland,
+# PulseAudio, PipeWire and ALSA itself if they are there.
+option(MICROMAN_BUNDLE_SDL2 "Always build SDL2 into the program" OFF)
+option(MICROMAN_TESTS "Build the tests (ctest)" OFF)
 
-find_package(SDL2 CONFIG QUIET)
-if(NOT SDL2_FOUND AND MICROMAN_FETCH_SDL2)
+# Visual Studio: the C run-time linked in, so no Visual C++ Redistributable is needed
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Android: 16 KB memory pages (Android 15 devices can use them; Google Play asks for it)
+if(ANDROID)
+	set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
+endif()
+
+if(NOT MICROMAN_BUNDLE_SDL2)
+	find_package(SDL2 CONFIG QUIET)
+endif()
+if(NOT SDL2_FOUND AND (MICROMAN_FETCH_SDL2 OR MICROMAN_BUNDLE_SDL2))
 	message(STATUS "SDL2 not found, fetching release-2.32.10")
 	include(FetchContent)
 	if(ANDROID)
@@ -62,6 +77,7 @@ set(SYS_SOURCES
 	src/sys/w16_kernel.c
 	src/sys/w16_user.c
 	src/sys/w16_sound.c
+	src/sys/hostfs.c
 	src/sys/ui.c
 	src/sys/platform.c)
 
@@ -131,4 +147,24 @@ else()
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different
 				$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:microman>)
 	endif()
+endif()
+
+if(MICROMAN_TESTS)
+	enable_testing()
+	add_executable(hostfs_test tests/hostfs_test.c src/sys/hostfs.c)
+	target_include_directories(hostfs_test PRIVATE src/sys)
+	if(TARGET SDL2::SDL2main)
+		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2main)
+	endif()
+	if(TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)
+		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2-static)
+	else()
+		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2)
+		if(WIN32)
+			add_custom_command(TARGET hostfs_test POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:hostfs_test>)
+		endif()
+	endif()
+	add_test(NAME hostfs COMMAND hostfs_test)
 endif()

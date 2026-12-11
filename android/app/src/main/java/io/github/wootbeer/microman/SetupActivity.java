@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -42,6 +43,7 @@ public class SetupActivity extends Activity {
     static final int PICK_FILES = 1, PICK_FOLDER = 2;
 
     TextView status;
+    Button first;
 
     File gameDir() { return new File(getFilesDir(), "gamefiles"); }
 
@@ -51,6 +53,28 @@ public class SetupActivity extends Activity {
             if (!new File(gameDir(), n).isFile())
                 m.add(n);
         return m;
+    }
+
+    /** Gamepads: A (or Start) presses the button the d-pad is on, B goes back. Most Android
+     *  versions do this themselves; some handhelds' firmware does not. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean press = k == KeyEvent.KEYCODE_BUTTON_A || k == KeyEvent.KEYCODE_BUTTON_START;
+        if (!press && k != KeyEvent.KEYCODE_BUTTON_B)
+            return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_UP && e.getRepeatCount() == 0) {
+            if (k == KeyEvent.KEYCODE_BUTTON_B) {
+                onBackPressed();
+            } else {
+                View v = getCurrentFocus();
+                if (v == null && first != null)
+                    v = first;
+                if (v != null)
+                    v.performClick();
+            }
+        }
+        return true;
     }
 
     @Override
@@ -94,6 +118,7 @@ public class SetupActivity extends Activity {
             }
         });
         box.addView(files);
+        first = files;
 
         Button folder = new Button(this);
         folder.setText("Choose a folder");
@@ -112,6 +137,8 @@ public class SetupActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         setContentView(scroll);
+        /* a handheld (Retroid Pocket, Odin...) or a gamepad: the d-pad moves between the buttons */
+        files.requestFocus();
 
         /* the zip or the files shared to the app (Share > MicroMan) */
         Intent in = getIntent();

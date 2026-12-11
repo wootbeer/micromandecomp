@@ -4,18 +4,14 @@
 #include "w16_int.h"
 #include "sound.h"
 #include "ui.h"
+#include "hostfs.h"
 
 #include <SDL.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
-#ifdef _WIN32
-#define PATH_SEP '\\'
-#else
-#define PATH_SEP '/'
-#endif
+#define PATH_SEP HOST_SEP
 
 #define PORT_VERSION "0.1.0"
 
@@ -175,23 +171,35 @@ void plat_setting_change(int i, int dir)
 
 void plat_settings_save(void) { save_settings(); }
 
+/* SteamOS's game mode, or Steam on a Steam Deck */
+static int steam_deck(void)
+{
+    const char *d = hostfs_getenv("SteamDeck");
+    if (d && strcmp(d, "1") == 0)
+        return 1;
+    d = hostfs_getenv("XDG_CURRENT_DESKTOP");
+    return d && strcmp(d, "gamescope") == 0;
+}
+
 /* --- finding the game ------------------------------------------------------------------------- */
 
+/* MICRO1.EXE in dir, in any letter case */
 static int has_game(const char *dir)
 {
     char path[1100];
-    snprintf(path, sizeof path, "%s%cMICRO1.EXE", dir, PATH_SEP);
-    struct stat st;
-    if (stat(path, &st) == 0)
-        return 1;
-    snprintf(path, sizeof path, "%s%cmicro1.exe", dir, PATH_SEP);
-    return stat(path, &st) == 0;
+    return hostfs_find(dir, "MICRO1.EXE", path, sizeof path) && hostfs_is_file(path);
+}
+
+/* the gamefiles folder in dir, in any letter case ("GameFiles", "GAMEFILES") */
+static void gamefiles_in(const char *dir, char *out, size_t size)
+{
+    hostfs_find(dir, "gamefiles", out, size);
 }
 
 static int find_game(const char *arg, char *out, size_t size)
 {
     char *base = SDL_GetBasePath();
-    const char *env = getenv("MICROMAN_DIR");
+    const char *env = hostfs_getenv("MICROMAN_DIR");
     char cand[8][1100];
     int n = 0;
     if (arg)
@@ -199,7 +207,7 @@ static int find_game(const char *arg, char *out, size_t size)
     if (env)
         snprintf(cand[n++], sizeof cand[0], "%s", env);
     snprintf(cand[n++], sizeof cand[0], ".");
-    snprintf(cand[n++], sizeof cand[0], "gamefiles");
+    gamefiles_in(".", cand[n++], sizeof cand[0]);
 #ifdef __ANDROID__
     /* where the app's setup screen copies the player's files */
     if (SDL_AndroidGetInternalStoragePath())
@@ -207,8 +215,13 @@ static int find_game(const char *arg, char *out, size_t size)
 #endif
     if (base) {
         snprintf(cand[n++], sizeof cand[0], "%s", base);
-        snprintf(cand[n++], sizeof cand[0], "%sgamefiles", base);
-        snprintf(cand[n++], sizeof cand[0], "%s..%cgamefiles", base, PATH_SEP);
+        size_t bl = strlen(base);
+        if (bl > 1 && (base[bl - 1] == '/' || base[bl - 1] == '\\'))
+            base[bl - 1] = 0;
+        gamefiles_in(base, cand[n++], sizeof cand[0]);
+        char up[1100];
+        snprintf(up, sizeof up, "%s%c..", base, PATH_SEP);
+        gamefiles_in(up, cand[n++], sizeof cand[0]);
         SDL_free(base);
     }
     for (int i = 0; i < n; i++) {
@@ -585,7 +598,7 @@ void plat_text_input(int on)
  * MICROMAN_SCRIPT names a file of lines "ms action": at ms milliseconds after the start, do the
  * action: "shot FILE.bmp" (the window's picture), "key VK" / "keydown VK" / "keyup VK" (a number or
  * a letter), "cmd ID" (a menu command), "finger down|move|up ID X Y" (a touch, X and Y
- * from 0 to 1), "quit". For checking the port against the original. */
+ * from 0 to 1), "pad ..." (a virtual gamepad, below), "quit". For checking the port against the original. */
 
 typedef struct {
     uint32_t at;
@@ -598,10 +611,10 @@ static uint32_t script_start;
 
 static void script_load(void)
 {
-    const char *path = getenv("MICROMAN_SCRIPT");
+    const char *path = hostfs_getenv("MICROMAN_SCRIPT");
     FILE *f;
     char line[300];
-    if (!path || !(f = fopen(path, "r")))
+    if (!path || !(f = hostfs_fopen(path, "r")))
         return;
     while (fgets(line, sizeof line, f)) {
         ScriptStep st = {0};
@@ -627,6 +640,43 @@ static int vk_from(const char *a)
     if (a[0] && !a[1])
         return a[0] >= 'a' && a[0] <= 'z' ? a[0] - 32 : a[0];
     return (int)strtol(a, NULL, 0);
+}
+
+/* "pad gamepad|joystick" plugs in a virtual one (SDL's), "pad button N 0|1", "pad axis N VALUE",
+ * "pad hat VALUE" work it, "pad unplug" takes it away */
+static SDL_Joystick *script_joy;
+
+static void script_pad(const char *arg)
+{
+    char what[16] = "";
+    int n = 0, v = 0;
+    int got = sscanf(arg, "%15s %d %d", what, &n, &v);
+    if (!strcmp(what, "gamepad") || !strcmp(what, "joystick")) {
+        int gp = what[0] == 'g';
+        int index = SDL_JoystickAttachVirtual(gp ? SDL_JOYSTICK_TYPE_GAMECONTROLLER : SDL_JOYSTICK_TYPE_UNKNOWN,
+                                              gp ? SDL_CONTROLLER_AXIS_MAX : 2,
+                                              gp ? SDL_CONTROLLER_BUTTON_MAX : 10, gp ? 0 : 1);
+        script_joy = index >= 0 ? SDL_JoystickOpen(index) : NULL;
+        plat_log("script: virtual %s %s", what, script_joy ? "plugged in" : SDL_GetError());
+    } else if (!script_joy) {
+        return;
+    } else if (!strcmp(what, "button") && got == 3) {
+        SDL_JoystickSetVirtualButton(script_joy, n, (Uint8)v);
+    } else if (!strcmp(what, "axis") && got == 3) {
+        SDL_JoystickSetVirtualAxis(script_joy, n, (Sint16)v);
+    } else if (!strcmp(what, "hat") && got >= 2) {
+        SDL_JoystickSetVirtualHat(script_joy, 0, (Uint8)n);
+    } else if (!strcmp(what, "unplug")) {
+        int index = -1;
+        SDL_JoystickID id = SDL_JoystickInstanceID(script_joy);
+        for (int i = 0; i < SDL_NumJoysticks(); i++)
+            if (SDL_JoystickGetDeviceInstanceID(i) == id)
+                index = i;
+        SDL_JoystickClose(script_joy);
+        script_joy = NULL;
+        if (index >= 0)
+            SDL_JoystickDetachVirtual(index);
+    }
 }
 
 static void script_run(void)
@@ -662,6 +712,8 @@ static void script_run(void)
                 SDL_PushEvent(&f);
             }
         }
+        else if (!strcmp(st->action, "pad"))
+            script_pad(st->arg);
         else if (!strcmp(st->action, "quit"))
             quit_requested = 1;
     }
@@ -692,6 +744,7 @@ static int vk_of(SDL_Scancode sc)
     case SDL_SCANCODE_KP_5: return VK_CLEAR;
     case SDL_SCANCODE_SPACE: return VK_SPACE;
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return VK_RETURN;
+    case SDL_SCANCODE_SELECT: return VK_RETURN;     /* Android: a d-pad's centre (TV remotes) */
     case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: return VK_ESCAPE;
     case SDL_SCANCODE_TAB: return VK_TAB;
     case SDL_SCANCODE_BACKSPACE: return VK_BACK;
@@ -730,17 +783,113 @@ static void key_event(int vk, int down, int repeat)
     w16_key(vk, down);
 }
 
-static SDL_GameController *pads[4];
+/* --- gamepads --------------------------------------------------------------------------------
+ * A gamepad SDL knows the layout of (Xbox, PlayStation, Switch, Steam Deck, the built-in controls of
+ * Android handhelds such as the Retroid Pocket, AYN Odin and Anbernic): d-pad or left stick to move,
+ * A or LB or LT to jump, B or X or RB or RT to fire, Back for the menu, Start to pause. In the menus
+ * A is Enter and B is Esc. Any other joystick: hat or first stick to move, buttons 0 and 3 to jump,
+ * 1 and 2 to fire, 4 and 5 like the shoulder buttons, the rest open the menu. Each input lets go of
+ * the key it pressed (even if a menu opened meanwhile), and a gamepad that goes away lets go of all
+ * of its keys. Layouts SDL doesn't know can be added in gamecontrollerdb.txt (in the game folder
+ * or the save folder) or $SDL_GAMECONTROLLERCONFIG. */
 
-static void pad_open(int index)
+enum {
+    IN_TRIGGER_L = SDL_CONTROLLER_BUTTON_MAX, IN_TRIGGER_R,
+    IN_STICK_L, IN_STICK_R, IN_STICK_U, IN_STICK_D,
+    IN_HAT_L, IN_HAT_R, IN_HAT_U, IN_HAT_D,
+    IN_RAW,                     /* a plain joystick's buttons from here */
+    IN_RAW_MAX = 32,
+    IN_COUNT = IN_RAW + IN_RAW_MAX
+};
+
+typedef struct {
+    SDL_GameController *gc;     /* a gamepad */
+    SDL_Joystick *joy;          /* or a plain joystick */
+    SDL_JoystickID id;
+    uint8_t held[IN_COUNT];     /* the key each input is holding down, 0 for none */
+} Pad;
+
+#define MAX_PADS 8
+static Pad pads[MAX_PADS];
+static uint8_t pad_key_count[256];  /* how many inputs hold each key (d-pad and stick together) */
+
+static Pad *pad_find(SDL_JoystickID id)
 {
-    for (int i = 0; i < 4; i++)
-        if (!pads[i]) {
-            pads[i] = SDL_GameControllerOpen(index);
-            if (pads[i])
-                plat_log("gamepad: %s", SDL_GameControllerName(pads[i]));
-            return;
+    for (int i = 0; i < MAX_PADS; i++)
+        if ((pads[i].gc || pads[i].joy) && pads[i].id == id)
+            return &pads[i];
+    return NULL;
+}
+
+/* an input of a pad is pressed or let go: it presses vk, and lets go of what it pressed */
+static void pad_input(Pad *p, int in, int pressed, int vk)
+{
+    if (pressed && !p->held[in] && vk > 0 && vk < 256) {
+        p->held[in] = (uint8_t)vk;
+        if (pad_key_count[vk]++ == 0)
+            key_event(vk, 1, 0);
+        touch_shown = 0;
+    } else if (!pressed && p->held[in]) {
+        int k = p->held[in];
+        p->held[in] = 0;
+        if (pad_key_count[k] && --pad_key_count[k] == 0)
+            key_event(k, 0, 0);
+    }
+}
+
+static void pad_release_all(Pad *p)
+{
+    for (int in = 0; in < IN_COUNT; in++)
+        pad_input(p, in, 0, 0);
+}
+
+static void pad_add(int index)
+{
+    SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(index);
+    if (pad_find(id))
+        return;
+    for (int i = 0; i < MAX_PADS; i++) {
+        Pad *p = &pads[i];
+        if (p->gc || p->joy)
+            continue;
+        memset(p, 0, sizeof *p);
+        if (SDL_IsGameController(index)) {
+            p->gc = SDL_GameControllerOpen(index);
+            if (p->gc)
+                plat_log("gamepad: %s", SDL_GameControllerName(p->gc));
+        } else {
+            p->joy = SDL_JoystickOpen(index);
+            if (p->joy)
+                plat_log("joystick (no known layout; hat, stick and buttons 0-3 used): %s",
+                         SDL_JoystickName(p->joy));
         }
+        p->id = id;
+        return;
+    }
+}
+
+static void pad_remove(SDL_JoystickID id)
+{
+    Pad *p = pad_find(id);
+    if (!p)
+        return;
+    pad_release_all(p);
+    plat_log("gamepad gone: %s", p->gc ? SDL_GameControllerName(p->gc) : SDL_JoystickName(p->joy));
+    if (p->gc)
+        SDL_GameControllerClose(p->gc);
+    if (p->joy)
+        SDL_JoystickClose(p->joy);
+    memset(p, 0, sizeof *p);
+}
+
+/* the menu (Back, or a plain joystick's extra buttons): opens it in the game, leaves it in a menu */
+static void pad_menu(void)
+{
+    if (!ui_active())
+        ui_open_menu();
+    else
+        key_event(VK_ESCAPE, 1, 0), key_event(VK_ESCAPE, 0, 0);
+    touch_shown = 0;
 }
 
 static int pad_vk(int button)
@@ -761,25 +910,130 @@ static int pad_vk(int button)
     return 0;
 }
 
-static int stick_x, stick_y;    /* -1, 0, 1 */
-
-static void stick(int axis, int value)
+static void pad_button(Pad *p, int button, int down)
 {
-    int d = value < -16000 ? -1 : value > 16000 ? 1 : 0;
-    int *cur = axis == SDL_CONTROLLER_AXIS_LEFTX ? &stick_x : &stick_y;
-    if (d == *cur)
+    if (button == SDL_CONTROLLER_BUTTON_BACK || button == SDL_CONTROLLER_BUTTON_GUIDE ||
+        (button == SDL_CONTROLLER_BUTTON_START && ui_active())) {
+        if (down)
+            pad_menu();
         return;
-    int neg = axis == SDL_CONTROLLER_AXIS_LEFTX ? VK_LEFT : VK_UP;
-    int pos = axis == SDL_CONTROLLER_AXIS_LEFTX ? VK_RIGHT : VK_DOWN;
-    if (*cur < 0)
-        key_event(neg, 0, 0);
-    if (*cur > 0)
-        key_event(pos, 0, 0);
-    *cur = d;
-    if (d < 0)
-        key_event(neg, 1, 0);
-    if (d > 0)
-        key_event(pos, 1, 0);
+    }
+    if (button == SDL_CONTROLLER_BUTTON_START) {
+        if (down && w16_main_window())
+            w16_post((HWND)w16_main_window(), WM_COMMAND, 806, 0);   /* Game, Pause */
+        touch_shown = 0;
+        return;
+    }
+    if (button >= 0 && button < SDL_CONTROLLER_BUTTON_MAX)
+        pad_input(p, button, down, pad_vk(button));
+}
+
+/* a stick (or hat) axis as two inputs: neg..pos */
+static void pad_dir(Pad *p, int in_neg, int vk_neg, int vk_pos, int d)
+{
+    pad_input(p, in_neg, d < 0, vk_neg);
+    pad_input(p, in_neg + 1, d > 0, vk_pos);
+}
+
+static int axis_dir(int value)
+{
+    return value < -16000 ? -1 : value > 16000 ? 1 : 0;
+}
+
+static void pad_axis(Pad *p, int axis, int value)
+{
+    switch (axis) {
+    case SDL_CONTROLLER_AXIS_LEFTX:
+        pad_dir(p, IN_STICK_L, VK_LEFT, VK_RIGHT, axis_dir(value));
+        break;
+    case SDL_CONTROLLER_AXIS_LEFTY:
+        pad_dir(p, IN_STICK_U, VK_UP, VK_DOWN, axis_dir(value));
+        break;
+    case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
+        pad_input(p, IN_TRIGGER_L, value > 12000, ui_active() ? 0 : VK_SPACE);
+        break;
+    case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
+        pad_input(p, IN_TRIGGER_R, value > 12000, ui_active() ? VK_RETURN : VK_INSERT);
+        break;
+    }
+}
+
+static void joy_button(Pad *p, int button, int down)
+{
+    int in_ui = ui_active(), vk;
+    switch (button) {
+    case 0: case 3: vk = in_ui ? VK_RETURN : VK_SPACE; break;
+    case 1: case 2: vk = in_ui ? VK_ESCAPE : VK_INSERT; break;
+    case 4: vk = in_ui ? 0 : VK_SPACE; break;
+    case 5: vk = in_ui ? VK_TAB : VK_INSERT; break;
+    default:
+        if (down)
+            pad_menu();
+        return;
+    }
+    if (button < IN_RAW_MAX)
+        pad_input(p, IN_RAW + button, down, vk);
+}
+
+static void joy_hat(Pad *p, int value)
+{
+    pad_dir(p, IN_HAT_L, VK_LEFT, VK_RIGHT,
+            value & SDL_HAT_LEFT ? -1 : value & SDL_HAT_RIGHT ? 1 : 0);
+    pad_dir(p, IN_HAT_U, VK_UP, VK_DOWN, value & SDL_HAT_UP ? -1 : value & SDL_HAT_DOWN ? 1 : 0);
+}
+
+/* layouts for gamepads SDL doesn't know: gamecontrollerdb.txt in the game or save folder */
+static void pad_load_mappings(void)
+{
+    const char *dirs[2] = {w16_game_dir(), w16_save_dir()};
+    for (int i = 0; i < 2; i++) {
+        char found[1024];
+        if (dirs[i][0] && hostfs_find(dirs[i], "gamecontrollerdb.txt", found, sizeof found)) {
+            SDL_RWops *rw = SDL_RWFromFile(found, "rb");
+            int n = rw ? SDL_GameControllerAddMappingsFromRW(rw, 1) : -1;
+            plat_log("%s: %d gamepad layouts", found, n);
+        }
+    }
+}
+
+static void pad_event(const SDL_Event *e)
+{
+    Pad *p;
+    switch (e->type) {
+    case SDL_JOYDEVICEADDED:        /* every pad comes as a joystick too: pad_add sorts them */
+    case SDL_CONTROLLERDEVICEADDED:
+        pad_add(e->jdevice.which);
+        break;
+    case SDL_JOYDEVICEREMOVED:
+    case SDL_CONTROLLERDEVICEREMOVED:
+        pad_remove(e->jdevice.which);
+        break;
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP:
+        if ((p = pad_find(e->cbutton.which)) && p->gc)
+            pad_button(p, e->cbutton.button, e->type == SDL_CONTROLLERBUTTONDOWN);
+        break;
+    case SDL_CONTROLLERAXISMOTION:
+        if ((p = pad_find(e->caxis.which)) && p->gc)
+            pad_axis(p, e->caxis.axis, e->caxis.value);
+        break;
+    /* a plain joystick's events (a gamepad's come as controller events above) */
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP:
+        if ((p = pad_find(e->jbutton.which)) && p->joy)
+            joy_button(p, e->jbutton.button, e->type == SDL_JOYBUTTONDOWN);
+        break;
+    case SDL_JOYHATMOTION:
+        if ((p = pad_find(e->jhat.which)) && p->joy && e->jhat.hat == 0)
+            joy_hat(p, e->jhat.value);
+        break;
+    case SDL_JOYAXISMOTION:
+        if ((p = pad_find(e->jaxis.which)) && p->joy && e->jaxis.axis < 2)
+            pad_dir(p, e->jaxis.axis == 0 ? IN_STICK_L : IN_STICK_U,
+                    e->jaxis.axis == 0 ? VK_LEFT : VK_UP, e->jaxis.axis == 0 ? VK_RIGHT : VK_DOWN,
+                    axis_dir(e->jaxis.value));
+        break;
+    }
 }
 
 static void mouse_event(int x, int y, int button, int down)
@@ -841,32 +1095,11 @@ int plat_pump(void)
                 break;          /* a finger: touch_event has it */
             mouse_event(e.button.x, e.button.y, e.button.button, e.type == SDL_MOUSEBUTTONDOWN);
             break;
-        case SDL_CONTROLLERDEVICEADDED:
-            pad_open(e.cdevice.which);
-            break;
-        case SDL_CONTROLLERBUTTONDOWN:
-        case SDL_CONTROLLERBUTTONUP: {
-            int down = e.type == SDL_CONTROLLERBUTTONDOWN;
-            touch_shown = 0;
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK ||
-                (e.cbutton.button == SDL_CONTROLLER_BUTTON_START && ui_active())) {
-                if (down && !ui_active())
-                    ui_open_menu();
-                else if (down)
-                    key_event(VK_ESCAPE, 1, 0), key_event(VK_ESCAPE, 0, 0);
-                break;
-            }
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
-                if (down && w16_main_window())
-                    w16_post((HWND)w16_main_window(), WM_COMMAND, 806, 0);   /* Game, Pause */
-                break;
-            }
-            key_event(pad_vk(e.cbutton.button), down, 0);
-            break;
-        }
-        case SDL_CONTROLLERAXISMOTION:
-            if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
-                stick(e.caxis.axis, e.caxis.value);
+        case SDL_JOYDEVICEADDED: case SDL_JOYDEVICEREMOVED: case SDL_CONTROLLERDEVICEADDED:
+        case SDL_CONTROLLERDEVICEREMOVED: case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
+        case SDL_CONTROLLERAXISMOTION: case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP:
+        case SDL_JOYHATMOTION: case SDL_JOYAXISMOTION:
+            pad_event(&e);
             break;
         case SDL_WINDOWEVENT:
             if (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_RESIZED)
@@ -922,15 +1155,37 @@ int main(int argc, char **argv)
         plat_fatal("The MicroMan game files were not found.\n\nPut MICRO1.EXE and the other "
                    "MICRO1 files in a folder named gamefiles next to this program, or give their "
                    "folder on the command line.");
-    const char *sdir = saves_arg ? saves_arg : gdir;
+    /* saves and settings: the --saves folder (made if need be), else the game folder if a file can
+     * be written there, else the user's own folder for programs' data (~/.local/share/MicroMan,
+     * %APPDATA%\\MicroMan, ...). Saves left next to the game files are still read from there. */
+    char sdir[1100];
+    snprintf(sdir, sizeof sdir, "%s", gdir);
+    if (saves_arg) {
+        snprintf(sdir, sizeof sdir, "%s", saves_arg);
+        if (!hostfs_mkdirs(sdir))
+            plat_fatal("Cannot make the saves folder %s.", sdir);
+    } else if (!hostfs_writable(gdir)) {
+        char *pref = SDL_GetPrefPath("", "MicroMan");
+        if (pref) {
+            snprintf(sdir, sizeof sdir, "%s", pref);
+            size_t l = strlen(sdir);
+            if (l > 1 && (sdir[l - 1] == '/' || sdir[l - 1] == '\\'))
+                sdir[l - 1] = 0;
+            SDL_free(pref);
+        }
+    }
     char logpath[1100];
     snprintf(logpath, sizeof logpath, "%s%cmicroman.log", sdir, PATH_SEP);
-    log_file = fopen(logpath, "w");
+    log_file = hostfs_fopen(logpath, "w");
     plat_log("MicroMan port %s, SDL %d.%d.%d, %s", PORT_VERSION, SDL_MAJOR_VERSION,
              SDL_MINOR_VERSION, SDL_PATCHLEVEL, SDL_GetPlatform());
     plat_log("game files: %s; saves: %s", gdir, sdir);
     w16_kernel_init(gdir, sdir);
     snprintf(port_ini, sizeof port_ini, "%s%cmicroman.ini", sdir, PATH_SEP);
+    if (steam_deck()) {
+        cfg.fullscreen = 1;     /* the default there; the setting or --window still win */
+        plat_log("Steam Deck");
+    }
     load_settings();
     if (fs >= 0)
         cfg.fullscreen = fs;
@@ -945,9 +1200,9 @@ int main(int argc, char **argv)
     if (!SDL_HasScreenKeyboardSupport())
         SDL_StartTextInput();   /* typed characters for the dialogs' edit boxes */
     script_load();
+    pad_load_mappings();
     for (int i = 0; i < SDL_NumJoysticks(); i++)
-        if (SDL_IsGameController(i))
-            pad_open(i);
+        pad_add(i);
     int r = WinMain((HINSTANCE)(uintptr_t)1, NULL, "", SW_SHOWNORMAL);
     save_settings();
     w16_sound_quit();

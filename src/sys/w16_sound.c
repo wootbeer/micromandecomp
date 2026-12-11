@@ -8,6 +8,7 @@
 #include "w16_int.h"
 #include "sound.h"
 #include "opl_music.h"
+#include "hostfs.h"
 
 #include <SDL.h>
 #include <ctype.h>
@@ -98,7 +99,7 @@ static Wave *wave_file(const char *name)
     for (Wave *w = waves; w; w = w->next)
         if (w->key && strcmp((const char *)w->key, path) == 0)
             return w;
-    FILE *f = fopen(path, "rb");
+    FILE *f = hostfs_fopen(path, "rb");
     if (!f)
         return NULL;
     fseek(f, 0, SEEK_END);
@@ -653,7 +654,10 @@ static void load_soundfont(void)
                 path[0] = 0;
     }
     if (path[0]) {
-        sf = tsf_load_filename(path);
+        size_t sfsize = 0;
+        void *sfdata = SDL_LoadFile(path, &sfsize);     /* UTF-8 paths on Windows too */
+        sf = sfdata ? tsf_load_memory(sfdata, (int)sfsize) : NULL;
+        SDL_free(sfdata);
         if (sf) {
             tsf_set_output(sf, TSF_STEREO_INTERLEAVED, RATE, -6.0f);
             tsf_set_max_voices(sf, 96);

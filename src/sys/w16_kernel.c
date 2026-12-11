@@ -6,19 +6,9 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#ifndef S_ISDIR
-#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
-#endif
+#include "hostfs.h"
 
-#ifdef _WIN32
-#include <direct.h>
-#define PATH_SEP '\\'
-#else
-#include <dirent.h>
-#include <unistd.h>
-#define PATH_SEP '/'
-#endif
+#define PATH_SEP HOST_SEP
 
 static char game_dir[1024] = ".";
 static char save_dir[1024] = ".";
@@ -34,33 +24,10 @@ static const char *base_name(const char *p)
     return b;
 }
 
-static int file_exists(const char *path)
-{
-    struct stat st;
-    return stat(path, &st) == 0 && !S_ISDIR(st.st_mode);
-}
-
-/* name in dir, in any letter case */
+/* name in dir, in any letter case (hostfs) */
 static int find_in_dir(const char *dir, const char *name, char *buf, size_t size)
 {
-    snprintf(buf, size, "%s%c%s", dir, PATH_SEP, name);
-    if (file_exists(buf))
-        return 1;
-#ifndef _WIN32
-    DIR *d = opendir(dir);
-    if (!d)
-        return 0;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (strcasecmp(e->d_name, name) == 0) {
-            snprintf(buf, size, "%s%c%s", dir, PATH_SEP, e->d_name);
-            closedir(d);
-            return 1;
-        }
-    }
-    closedir(d);
-#endif
-    return 0;
+    return hostfs_find(dir, name, buf, size) && hostfs_is_file(buf);
 }
 
 const char *w16_game_dir(void) { return game_dir; }
@@ -101,7 +68,7 @@ FILE *w16_fopen_game(const char *name, const char *mode)
 {
     char path[1100];
     resolve(name, mode[0] != 'r', path, sizeof path);
-    return fopen(path, mode);
+    return hostfs_fopen(path, mode);
 }
 
 /* --- memory ----------------------------------------------------------------------------------- */
@@ -247,7 +214,7 @@ HFILE _lopen(LPCSTR path, int mode)
     char full[1100];
     const char *m = (mode & 3) == OF_READ ? "rb" : "r+b";
     resolve(path, (mode & 3) != OF_READ, full, sizeof full);
-    return file_slot(fopen(full, m));
+    return file_slot(hostfs_fopen(full, m));
 }
 
 HFILE _lcreat(LPCSTR path, int attr)
@@ -255,7 +222,7 @@ HFILE _lcreat(LPCSTR path, int attr)
     (void)attr;
     char full[1100];
     resolve(path, 1, full, sizeof full);
-    return file_slot(fopen(full, "w+b"));
+    return file_slot(hostfs_fopen(full, "w+b"));
 }
 
 HFILE _lclose(HFILE h)
@@ -320,7 +287,7 @@ static IniFile *ini_load(const char *file)
     }
     snprintf(f->path, sizeof f->path, "%s", path);
     f->text = NULL;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = hostfs_fopen(path, "rb");
     if (fp) {
         fseek(fp, 0, SEEK_END);
         long n = ftell(fp);
@@ -437,7 +404,7 @@ void w16_ini_set(const char *file, const char *section, const char *key, const c
     }
     free(f->text);
     f->text = t;
-    FILE *fp = fopen(f->path, "wb");
+    FILE *fp = hostfs_fopen(f->path, "wb");
     if (fp) {
         fputs(f->text, fp);
         fclose(fp);
@@ -490,7 +457,7 @@ static void load_resources(void)
     char path[1100];
     if (!w16_find_file("MICRO1.EXE", path, sizeof path))
         plat_fatal("MICRO1.EXE not found in %s", game_dir);
-    FILE *f = fopen(path, "rb");
+    FILE *f = hostfs_fopen(path, "rb");
     if (!f)
         plat_fatal("cannot open %s", path);
     fseek(f, 0, SEEK_END);
@@ -582,16 +549,20 @@ DWORD GetWinFlags(void) { return WF_PMODE | WF_ENHANCED | WF_CPU486 | WF_80x87; 
 LPSTR GetDOSEnvironment(void) { static char env[] = "\0"; return env; }
 BOOL WaitEvent(HANDLE task) { (void)task; return TRUE; }
 
+/* The game is given DOS paths, as on Windows 3.1, not the host's: it cuts MICRO1.EXE's path at
+ * the first '.' to name MICRO1.INI, and splits both paths into 128-byte buffers, so a folder with a
+ * '.' in its name (./gamefiles, ~/my.games) or a long one would break it. Every file the game opens
+ * is found by its name alone (resolve()), so the folders here never matter. */
 UINT GetWindowsDirectory(LPSTR buf, UINT size)
 {
-    snprintf(buf, size, "%s", save_dir);
+    snprintf(buf, size, "C:\\WINDOWS");
     return (UINT)strlen(buf);
 }
 
 int GetModuleFileName(HINSTANCE inst, LPSTR buf, int size)
 {
     (void)inst;
-    snprintf(buf, size, "%s%cMICRO1.EXE", game_dir, PATH_SEP);
+    snprintf(buf, size, "C:\\MICROMAN\\MICRO1.EXE");
     return (int)strlen(buf);
 }
 

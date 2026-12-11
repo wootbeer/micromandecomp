@@ -9,22 +9,21 @@ on:
 
 jobs:
   linux:
-    # the oldest supported Ubuntu, so the program runs on older distros and the Steam Deck
-    runs-on: ubuntu-22.04
+    # Built inside the Steam Runtime (sniper: glibc 2.31, what the Steam Deck and Steam on any distro
+    # run games in), with SDL2 built in, so the program needs only the C library and runs on any
+    # desktop Linux from 2020 on as well as the Deck.
+    runs-on: ubuntu-latest
+    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Packages for SDL2's backends
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev \
-            libxcursor-dev libxfixes-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev \
-            libdecor-0-dev libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev libudev-dev
       - name: Build (SDL2 fetched and linked in)
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMICROMAN_BUNDLE_SDL2=ON -DMICROMAN_TESTS=ON
           cmake --build build -j4
-      - name: Check its libraries
-        run: ldd build/microman
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Needs nothing a player would have to install
+        run: python3 tools/check_runtime.py build/microman --glibc 2.31
       - uses: actions/upload-artifact@v4
         with:
           name: microman-linux-x64
@@ -37,10 +36,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build with Visual Studio (SDL2 fetched and linked in)
+      - name: Build with Visual Studio (SDL2 and the C run-time linked in)
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DMICROMAN_BUNDLE_SDL2=ON -DMICROMAN_TESTS=ON
           cmake --build build --config Release -j 4
+      - name: Tests (UTF-8 folder names, any letter case)
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Needs no Visual C++ Redistributable
+        run: python tools/check_runtime.py build/Release/microman.exe
       - uses: actions/upload-artifact@v4
         with:
           name: microman-windows-x64
@@ -67,6 +70,8 @@ jobs:
         with:
           name: microman-android
           path: android/app/build/outputs/apk/release/app-release.apk
+      - name: Native libraries aligned for 16 KB pages
+        run: python3 tools/check_runtime.py --android android/app/build/intermediates/merged_native_libs/release/*/out/lib/*/*.so
 
   mingw:
     runs-on: ubuntu-latest
@@ -76,8 +81,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - name: Cross-build the Windows exe
         run: |
-          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DMICROMAN_TESTS=ON
           cmake --build build-win -j4
+      - name: Needs no MinGW DLLs
+        run: python3 tools/check_runtime.py build-win/microman.exe build-win/hostfs_test.exe
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -87,11 +94,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Debug build with AddressSanitizer and UBSan, warnings as errors
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMICROMAN_TESTS=ON \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build build -j4
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
 
   tools:
     runs-on: ubuntu-latest
@@ -101,4 +110,4 @@ jobs:
         with:
           python-version: '3.x'
       - name: The decomp tools compile (running them needs the game files)
-        run: python -m py_compile decomp/tools/*.py
+        run: python -m py_compile decomp/tools/*.py tools/*.py

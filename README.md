@@ -36,7 +36,8 @@ Building
 --------
 
 Needs CMake 3.16+ and a C and C++ compiler (C++ only for the music chip). SDL2 is used from the
-system if CMake finds it; otherwise it is downloaded and built in.
+system if CMake finds it; otherwise it is downloaded and built in. `-DMICROMAN_BUNDLE_SDL2=ON`
+always builds it in (the downloadable builds do), and `-DMICROMAN_TESTS=ON` adds the tests (`ctest`).
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -45,15 +46,28 @@ cmake --build build --config Release
 
 - **Windows**: Visual Studio 2019+ (open the folder, or the commands above), or MinGW.
   To cross-build the exe on Linux: `cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake`.
+  Both link the C run-time in, so `microman.exe` needs no Visual C++ Redistributable or MinGW DLLs:
+  only Windows' own DLLs (Windows 7 and later).
 - **Linux**: `sudo apt install build-essential cmake libsdl2-dev` (or your distro's), then the above.
-- **Steam Deck**: build on any x86-64 Linux (the program only needs the system C library and SDL2,
-  which SteamOS has), copy `microman` and the game files to the Deck, and add it to Steam as a
-  non-Steam game. The controls are set up for the Deck's buttons.
+- **Steam Deck** and Linux builds to hand out: build in the Steam Runtime (what Steam runs games in),
+  so the program runs on SteamOS and on any distro with glibc 2.31 or later (2020 on):
+  ```
+  docker run --rm -v "$PWD":/src -w /src registry.gitlab.steamos.cloud/steamrt/sniper/sdk \
+    sh -c 'cmake -S . -B build-deck -DCMAKE_BUILD_TYPE=Release -DMICROMAN_BUNDLE_SDL2=ON && cmake --build build-deck'
+  ```
+  With SDL2 built in, `microman` needs only the C library; SDL loads X11, Wayland, PipeWire,
+  PulseAudio or ALSA itself, whichever the system has. Copy `microman` and the game files to the
+  Deck and add it to Steam as a non-Steam game (Steam's Linux Runtime compatibility tool is not
+  needed). On the Deck it starts full screen, and the controls are set up for its buttons.
 - **Android** (5.0 and later): `cd android`, then `./gradlew assembleRelease` (needs the Android SDK
   with NDK 26.3 and CMake 3.22.1; Android Studio installs them if you open the `android` folder).
   The APK is `android/app/build/outputs/apk/release/app-release.apk`. On first start the app asks
   for your MicroMan zip, the MICRO1 files, or their folder (or share the zip to it from a file
-  manager), and copies them in; after that it starts straight into the game. Touch the screen for the on-screen controls, or use a gamepad or keyboard.
+  manager), and copies them in; after that it starts straight into the game. Touch the screen for
+  the on-screen controls, or use a gamepad or keyboard. Handhelds with built-in controls (Retroid
+  Pocket, AYN Odin, Anbernic and the like) work as gamepads, the setup screen included (d-pad and A).
+  Nothing else needs installing: SDL2 and the C++ library are in the APK, which runs on 32- and
+  64-bit ARM and x86-64, and on devices with 16 KB memory pages.
 
 Every push is built for Linux, Windows and Android by GitHub Actions
 (`.github/workflows/build.yml`); the programs are under the run's Artifacts.
@@ -71,8 +85,8 @@ microman [--fullscreen | --window] [--saves FOLDER] [--soundfont FILE.sf2] [game
 | | Keyboard | Gamepad |
 |---|---|---|
 | Move, climb | arrow keys | d-pad, left stick |
-| Jump | Space | A, left shoulder |
-| Fire | Insert or Z | B, X, right shoulder |
+| Jump | Space | A, left shoulder, left trigger |
+| Fire | Insert or Z | B, X, right shoulder, right trigger |
 | Pause | Ctrl+P | Start |
 | Menu bar | F10, Esc or right-click | Back / Select (View on the Deck) |
 | Full screen | F11 or Alt+Enter | |
@@ -85,6 +99,14 @@ top right; in menus and dialogs you tap. Android's Back is Esc.
 The menus have the original's shortcuts (Ctrl+N new game, Ctrl+L restore, ...). In menus and dialogs
 the gamepad's d-pad moves, A chooses and B cancels.
 
+Gamepads: any SDL knows (Xbox, PlayStation, Switch, 8BitDo, the Steam Deck, Android handhelds' built-in
+controls, and the hundreds in SDL's list) can be plugged in or out while playing; one that goes away
+lets go of its buttons. For one SDL doesn't know, put a `gamecontrollerdb.txt`
+([community list](https://github.com/mdqinc/SDL_GameControllerDB)) with the game files, or set
+`SDL_GAMECONTROLLERCONFIG`. Until then a joystick without a known layout still works: its hat or
+first stick moves, buttons 1 and 4 (counting from 1) jump, 2 and 3 fire, 5 and 6 are the shoulders, and the others
+open the menu.
+
 Port Settings sets the display (window or full screen), the picture size (fit the window, whole
 multiples, or fill it), sharp or smooth pixels, and the volume of everything, the music and the
 effects. Up and down pick a row, left and right change it; the game waits meanwhile.
@@ -96,7 +118,15 @@ instead, put a General MIDI `.sf2` next to the game files (`soundfont.sf2`, `Gen
 `FluidR3_GM.sf2`) or name one with `--soundfont`.
 
 Settings and saves (`micro1.ini`, `micro1.gsf`) go in the game folder, or the `--saves` folder.
+If the game folder can't be written to (a CD, Program Files, a read-only mount), they go in your
+user data folder instead: `%APPDATA%\MicroMan` on Windows, `~/.local/share/MicroMan` on Linux.
 `microman.log` there says what the port found and did.
+
+Files: the game's own paths are DOS ones (`C:\WINDOWS\MICRO1.INI`); the port keeps only the file
+name and looks for it in the game folder in any letter case, so `micro1.exe`, `Micro1.Img` and
+`MICRO1.RMP` all work on Linux, whose file names are case-sensitive, as does a folder named
+`GameFiles` or `GAMEFILES`. Folder names with any characters (accents, Chinese, Cyrillic) work on
+Windows as well as Linux, spaces included.
 
 Built in
 --------
