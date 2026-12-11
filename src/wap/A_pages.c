@@ -8,10 +8,10 @@
  */
 #include "wap.h"
 
-BOOL sub_1_0346(WAP *w, uint16_t page);
-BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect);
-BOOL sub_1_1336(WAP *w, WAPPAT *pat);
-BOOL sub_2_a30c(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page);
+BOOL WAP_ShowPage(WAP *w, uint16_t page);
+BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect);
+BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat);
+BOOL WAP_LoadPageRLE(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page);
 
 /* 1:0000 */
 /* Sets up the view rectangle (on hdc), the two page buffers with their BITMAPINFOs and the row
@@ -26,91 +26,91 @@ BOOL WAP_InitPages(WAP *w, RECT rc, HDC hdc, int16_t arg)
     if (w == NULL || hdc == NULL)
         return FALSE;
 
-    w->f2616 = rc;
-    w->f261e = rc.right - rc.left + 1;
-    w->f2620 = rc.bottom - rc.top + 1;
-    width = w->f261e;
-    height = w->f2620;
+    w->view = rc;
+    w->width = rc.right - rc.left + 1;
+    w->height = rc.bottom - rc.top + 1;
+    width = w->width;
+    height = w->height;
     if (width & 3)
         return FALSE;
-    if ((uint16_t)w->f261e > 0x500 || (uint16_t)w->f2620 > 0x500)
+    if ((uint16_t)w->width > 0x500 || (uint16_t)w->height > 0x500)
         return FALSE;
 
-    w->f2f3e = hdc;
+    w->hdc = hdc;
     SetMapMode(hdc, MM_TEXT);
     w->f262a = NULL;
     w->f262c = 0;
     w->f2632.palNumEntries = 0x100;
     w->f2632.palVersion = 0x300;
-    w->f37ac = w->f261e;
-    w->f37a8 = (uint32_t)(uint16_t)w->f261e * (uint16_t)w->f2620;
+    w->stride = w->width;
+    w->page_size = (uint32_t)(uint16_t)w->width * (uint16_t)w->height;
     w->f2622 = arg;
-    w->f2624 = 0;
-    w->f2626 = 0;
+    w->full_redraw = 0;
+    w->wipe = 0;
 
     /* bottom-up: the last row is first in the buffer */
     if (height != 0) {
         ofs = 0;
-        row = &w->f37ae[height - 1];
+        row = &w->row_offset[height - 1];
         for (i = height; i != 0; i--) {
             *row-- = ofs;
             ofs += width;
         }
     }
 
-    w->f2f48.bmiHeader.biSize = 0x28;
-    w->f2f48.bmiHeader.biWidth = width;
-    w->f2f48.bmiHeader.biHeight = height;
-    w->f2f48.bmiHeader.biPlanes = 1;
-    w->f2f48.bmiHeader.biBitCount = 8;
-    w->f2f48.bmiHeader.biCompression = BI_RGB;
-    w->f2f48.bmiHeader.biSizeImage = (uint32_t)width * height;
-    w->f2f48.bmiHeader.biXPelsPerMeter = 100;
-    w->f2f48.bmiHeader.biYPelsPerMeter = 100;
-    w->f2f48.bmiHeader.biClrUsed = 0x100;
-    w->f2f48.bmiHeader.biClrImportant = 0;
+    w->page1_info.bmiHeader.biSize = 0x28;
+    w->page1_info.bmiHeader.biWidth = width;
+    w->page1_info.bmiHeader.biHeight = height;
+    w->page1_info.bmiHeader.biPlanes = 1;
+    w->page1_info.bmiHeader.biBitCount = 8;
+    w->page1_info.bmiHeader.biCompression = BI_RGB;
+    w->page1_info.bmiHeader.biSizeImage = (uint32_t)width * height;
+    w->page1_info.bmiHeader.biXPelsPerMeter = 100;
+    w->page1_info.bmiHeader.biYPelsPerMeter = 100;
+    w->page1_info.bmiHeader.biClrUsed = 0x100;
+    w->page1_info.bmiHeader.biClrImportant = 0;
 
-    w->f3374.bmiHeader.biSize = 0x28;
-    w->f3374.bmiHeader.biWidth = width;
-    w->f3374.bmiHeader.biHeight = height;
-    w->f3374.bmiHeader.biPlanes = 1;
-    w->f3374.bmiHeader.biBitCount = 8;
-    w->f3374.bmiHeader.biCompression = BI_RGB;
-    w->f3374.bmiHeader.biSizeImage = (uint32_t)width * height;
-    w->f3374.bmiHeader.biXPelsPerMeter = 100;
-    w->f3374.bmiHeader.biYPelsPerMeter = 100;
-    w->f3374.bmiHeader.biClrUsed = 0x100;
-    w->f3374.bmiHeader.biClrImportant = 0;
+    w->page2_info.bmiHeader.biSize = 0x28;
+    w->page2_info.bmiHeader.biWidth = width;
+    w->page2_info.bmiHeader.biHeight = height;
+    w->page2_info.bmiHeader.biPlanes = 1;
+    w->page2_info.bmiHeader.biBitCount = 8;
+    w->page2_info.bmiHeader.biCompression = BI_RGB;
+    w->page2_info.bmiHeader.biSizeImage = (uint32_t)width * height;
+    w->page2_info.bmiHeader.biXPelsPerMeter = 100;
+    w->page2_info.bmiHeader.biYPelsPerMeter = 100;
+    w->page2_info.bmiHeader.biClrUsed = 0x100;
+    w->page2_info.bmiHeader.biClrImportant = 0;
 
     /* one spare row: the RLE copy in 1:1336 writes up to 4 bytes past a row */
     size = (uint32_t)width * ((uint32_t)height + 1);
     mem = GlobalAlloc(GMEM_MOVEABLE, size);
     if (mem == NULL)
         return FALSE;
-    w->f2f40 = GlobalLock(mem);
-    if (w->f2f40 == NULL)
+    w->page1 = GlobalLock(mem);
+    if (w->page1 == NULL)
         return FALSE;
-    w->f2f3a = mem;
+    w->page1_mem = mem;
     mem = GlobalAlloc(GMEM_MOVEABLE, size);
     if (mem == NULL)
         return FALSE;
-    w->f2f44 = GlobalLock(mem);
-    if (w->f2f44 == NULL)
+    w->page2 = GlobalLock(mem);
+    if (w->page2 == NULL)
         return FALSE;
-    w->f2f3c = mem;
+    w->page2_mem = mem;
 
     /* DIB_PAL_COLORS: colour i is palette entry i */
     for (i = 0; i < 0x100; i++)
-        w->f2f48.bmiColors[i] = (uint16_t)i;
+        w->page1_info.bmiColors[i] = (uint16_t)i;
     for (i = 0; i < 0x100; i++)
-        w->f3374.bmiColors[i] = (uint16_t)i;
+        w->page2_info.bmiColors[i] = (uint16_t)i;
     return TRUE;
 }
 
 /* 1:0346 */
-/* Shows page 1 or 2 in the view: with the wipe set by sub_1_11a6 (once), or straight. Page 0
+/* Shows page 1 or 2 in the view: with the wipe set by WAP_SetWipe (once), or straight. Page 0
  * does nothing. */
-BOOL sub_1_0346(WAP *w, uint16_t page)
+BOOL WAP_ShowPage(WAP *w, uint16_t page)
 {
     uint8_t *bits;
     BITMAPINFO_PAL *info;
@@ -119,28 +119,28 @@ BOOL sub_1_0346(WAP *w, uint16_t page)
         return TRUE;
     if (page > 2)
         return FALSE;
-    if (w->f2626 != 0) {
-        sub_1_0a48(w, page, w->f2626);
-        w->f2626 = 0;
+    if (w->wipe != 0) {
+        WAP_WipePage(w, page, w->wipe);
+        w->wipe = 0;
         return TRUE;
     }
     if (page == 1) {
-        bits = w->f2f40;
-        info = &w->f2f48;
+        bits = w->page1;
+        info = &w->page1_info;
     } else if (page == 2) {
-        bits = w->f2f44;
-        info = &w->f3374;
+        bits = w->page2;
+        info = &w->page2_info;
     } else {
         return FALSE;
     }
-    SetDIBitsToDevice(w->f2f3e, w->f2616.left, w->f2616.top, w->f261e, w->f2620, 0, 0, 0,
-                      w->f2620, bits, info, DIB_PAL_COLORS);
+    SetDIBitsToDevice(w->hdc, w->view.left, w->view.top, w->width, w->height, 0, 0, 0,
+                      w->height, bits, info, DIB_PAL_COLORS);
     return TRUE;
 }
 
 /* 1:03f0 */
 /* Copies page `from` to page `to`, pixels and colour table; `to` 0 shows `from` instead. */
-BOOL sub_1_03f0(WAP *w, uint16_t from, uint16_t to)
+BOOL WAP_CopyPage(WAP *w, uint16_t from, uint16_t to)
 {
     uint32_t *src, *dst;
     BITMAPINFO_PAL *srcinfo, *dstinfo;
@@ -151,21 +151,21 @@ BOOL sub_1_03f0(WAP *w, uint16_t from, uint16_t to)
     if (to == from)
         return TRUE;
     if (to == 0)
-        return sub_1_0346(w, from);
+        return WAP_ShowPage(w, from);
     if (from == 2 && to == 1) {
-        src = (uint32_t *)w->f2f44;
-        dst = (uint32_t *)w->f2f40;
-        srcinfo = &w->f3374;
-        dstinfo = &w->f2f48;
+        src = (uint32_t *)w->page2;
+        dst = (uint32_t *)w->page1;
+        srcinfo = &w->page2_info;
+        dstinfo = &w->page1_info;
     } else if (from == 1 && to == 2) {
-        src = (uint32_t *)w->f2f40;
-        dst = (uint32_t *)w->f2f44;
-        srcinfo = &w->f2f48;
-        dstinfo = &w->f3374;
+        src = (uint32_t *)w->page1;
+        dst = (uint32_t *)w->page2;
+        srcinfo = &w->page1_info;
+        dstinfo = &w->page2_info;
     } else {
         return FALSE;
     }
-    for (i = 0; i < w->f37a8 >> 2; i++)
+    for (i = 0; i < w->page_size >> 2; i++)
         *dst++ = *src++;
     /* the whole 1024-byte colour area, as 256 dwords */
     memcpy(dstinfo->bmiColors, srcinfo->bmiColors, sizeof dstinfo->bmiColors);
@@ -175,50 +175,50 @@ BOOL sub_1_03f0(WAP *w, uint16_t from, uint16_t to)
 /* 1:0602 */
 /* Puts the frame on the screen. After a full redraw was asked for (f2624): forgets the pats,
  * frees the sprites marked for deletion, shows page 1 whole and restores page 1 from page 2;
- * otherwise draws only what changed (sub_1_3c74, WAP_ShowSprites). */
-BOOL sub_1_0602(WAP *w)
+ * otherwise draws only what changed (WAP_ShowPats, WAP_ShowSprites). */
+BOOL WAP_ShowFrame(WAP *w)
 {
     WAPSPRITE *spr;
     int16_t i;
 
-    if (w->f2624 != 0) {
-        w->f4bae = 0;
-        spr = w->f85ec;
-        for (i = 0; i < w->f85da; i++, spr++) {
-            if (spr->f00 == -1)
+    if (w->full_redraw != 0) {
+        w->pat_count = 0;
+        spr = w->sprites;
+        for (i = 0; i < w->sprite_count; i++, spr++) {
+            if (spr->id == -1)
                 continue;
-            if ((spr->f1c & 1) && spr != NULL) {
+            if ((spr->flags & 1) && spr != NULL) {
                 /* one fewer of its class (the class counters, in this order) */
-                switch (spr->f18) {
-                case 1: w->f85de--; break;
-                case 2: w->f85dc--; break;
-                case 3: w->f85e0--; break;
-                case 4: w->f85e2--; break;
-                case 5: w->f85e4--; break;
-                case 6: w->f85e6--; break;
-                case 7: w->f85e8--; break;
+                switch (spr->cls) {
+                case 1: w->class1_used--; break;
+                case 2: w->class2_used--; break;
+                case 3: w->class3_used--; break;
+                case 4: w->class4_used--; break;
+                case 5: w->class5_used--; break;
+                case 6: w->class6_used--; break;
+                case 7: w->class7_used--; break;
                 }
-                if ((spr->f20 & 0x2000) && (spr->f20 & 2))
-                    spr->f9e->f52 |= 0x4000;    /* byte 53 |= 0x40 */
-                spr->f00 = -1;
-                spr->fa2 = 0;
-                w->f85ea--;
+                if ((spr->obj_flags & 0x2000) && (spr->obj_flags & 2))
+                    spr->obj->flags |= 0x4000;    /* byte 53 |= 0x40 */
+                spr->id = -1;
+                spr->proc = 0;
+                w->sprites_live--;
             }
             /* this frame's rectangle becomes the last frame's */
-            spr->fe6 = spr->fd4;
-            spr->fe8 = spr->fd6;
-            spr->fea = spr->fd8;
-            spr->fec = spr->fda;
-            spr->fee = spr->fdc;
-            spr->ff0 = spr->fde;
-            spr->fe4 = spr->fd2;
-            spr->fd4 = -1;
+            spr->old_left = spr->drawn_left;
+            spr->old_top = spr->drawn_top;
+            spr->old_right = spr->drawn_right;
+            spr->old_bottom = spr->drawn_bottom;
+            spr->old_width = spr->drawn_width;
+            spr->old_height = spr->drawn_height;
+            spr->old_row = spr->drawn_row;
+            spr->drawn_left = -1;
         }
-        sub_1_0346(w, 1);
-        sub_1_03f0(w, 2, 1);
-        w->f2624 = 0;
+        WAP_ShowPage(w, 1);
+        WAP_CopyPage(w, 2, 1);
+        w->full_redraw = 0;
     } else {
-        sub_1_3c74(w);
+        WAP_ShowPats(w);
         WAP_ShowSprites(w);
     }
     return TRUE;
@@ -244,11 +244,11 @@ BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
     if (w == NULL || name == NULL || page == 0 || (uint16_t)page > 2)
         goto fail;
     if (page == 1) {
-        bits = w->f2f40;
-        info = &w->f2f48;
+        bits = w->page1;
+        info = &w->page1_info;
     } else if (page == 2) {
-        bits = w->f2f44;
-        info = &w->f3374;
+        bits = w->page2;
+        info = &w->page2_info;
     } else {
         goto fail;
     }
@@ -274,9 +274,9 @@ BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
     }
     bih.biClrUsed = (int16_t)ncolors;
 
-    if ((uint32_t)(uint16_t)w->f261e != (uint32_t)bih.biWidth)
+    if ((uint32_t)(uint16_t)w->width != (uint32_t)bih.biWidth)
         goto fail;
-    if ((uint32_t)(uint16_t)w->f2620 != (uint32_t)bih.biHeight)
+    if ((uint32_t)(uint16_t)w->height != (uint32_t)bih.biHeight)
         goto fail;
     if (bih.biBitCount != 8)
         goto fail;
@@ -286,7 +286,7 @@ BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
         bih.biSizeImage = (uint32_t)(((int32_t)bih.biWidth * bih.biBitCount + 31) / 32) * 4;
         bih.biSizeImage = bih.biSizeImage * (uint32_t)bih.biHeight;
     }
-    if (bih.biCompression == BI_RGB && w->f37a8 != bih.biSizeImage)
+    if (bih.biCompression == BI_RGB && w->page_size != bih.biSizeImage)
         goto fail;
 
     /* the file's colours go in the colour table for now (overwritten below) */
@@ -295,7 +295,7 @@ BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
         goto fail;
 
     if (bih.biCompression == BI_RGB) {
-        left = w->f37a8;
+        left = w->page_size;
         p = bits;
         ok = TRUE;
         while (left > 0x8000) {
@@ -311,7 +311,7 @@ BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
         if (!ok)
             goto fail;
     } else if (bih.biCompression == BI_RLE8) {
-        if (!sub_2_a30c(w, f, &bih, page))
+        if (!WAP_LoadPageRLE(w, f, &bih, page))
             goto fail;
     } else {
         goto fail;
@@ -333,33 +333,33 @@ fail:
  * 3 columns from the sides in, 4 columns from the middle out, 5 a box growing from the middle,
  * 6 a box shrinking from the edges; 99 picks one of them at random; 0 or anything else shows the
  * page straight. Pages other than 1 and 2 do nothing. */
-BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
+BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect)
 {
     uint8_t *bits;
     BITMAPINFO_PAL *info;
     int16_t width, height, n, a, b, l, r, t, bm, cw, ch;
 
 /* row y and column x of the page, at their place in the view */
-#define ROW(y) SetDIBitsToDevice(w->f2f3e, w->f2616.left, w->f2616.top + (y), width, 1, 0, \
-                                 w->f2620 - (y) - 1, 0, w->f2620, bits, info, DIB_PAL_COLORS)
-#define COL(x) SetDIBitsToDevice(w->f2f3e, w->f2616.left + (x), w->f2616.top, 1, height, (x), \
-                                 w->f2620 - height, 0, w->f2620, bits, info, DIB_PAL_COLORS)
+#define ROW(y) SetDIBitsToDevice(w->hdc, w->view.left, w->view.top + (y), width, 1, 0, \
+                                 w->height - (y) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
+#define COL(x) SetDIBitsToDevice(w->hdc, w->view.left + (x), w->view.top, 1, height, (x), \
+                                 w->height - height, 0, w->height, bits, info, DIB_PAL_COLORS)
 /* part of a column (x, rows t..b) and of a row (y, columns l..r) */
-#define VSEG(x, t, b) SetDIBitsToDevice(w->f2f3e, w->f2616.left + (x), w->f2616.top + (t), 1, ch, (x), \
-                                        w->f2620 - (b) - 1, 0, w->f2620, bits, info, DIB_PAL_COLORS)
-#define HSEG(y, l) SetDIBitsToDevice(w->f2f3e, w->f2616.left + (l), w->f2616.top + (y), cw, 1, (l), \
-                                     w->f2620 - (y) - 1, 0, w->f2620, bits, info, DIB_PAL_COLORS)
+#define VSEG(x, t, b) SetDIBitsToDevice(w->hdc, w->view.left + (x), w->view.top + (t), 1, ch, (x), \
+                                        w->height - (b) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
+#define HSEG(y, l) SetDIBitsToDevice(w->hdc, w->view.left + (l), w->view.top + (y), cw, 1, (l), \
+                                     w->height - (y) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
 
     if (page != 1 && page != 2)
         return TRUE;
     if (effect == 0)
-        return sub_1_0346(w, page);
+        return WAP_ShowPage(w, page);
     if (page == 2) {
-        bits = w->f2f44;
-        info = &w->f3374;
+        bits = w->page2;
+        info = &w->page2_info;
     } else if (page == 1) {
-        bits = w->f2f40;
-        info = &w->f2f48;
+        bits = w->page1;
+        info = &w->page1_info;
     } else {
         return TRUE;
     }
@@ -369,8 +369,8 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
 
     if (effect == 1) {
         /* rows, from the middle out */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         n = (int16_t)((uint16_t)height >> 1);
         a = n - 1;              /* going up */
         b = n + 1;              /* going down */
@@ -389,8 +389,8 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
         }
     } else if (effect == 2) {
         /* rows, from the top and the bottom in */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         a = 0;                  /* going down */
         b = height - 1;         /* going up */
         n = height / 2;
@@ -408,8 +408,8 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
         }
     } else if (effect == 3) {
         /* columns, from the left and the right in */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         a = 0;
         b = width - 1;
         n = width / 2;
@@ -427,12 +427,12 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
         }
     } else if (effect == 4) {
         /* columns, from the middle out */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         n = width / 2;
         a = n - 1;              /* going left */
         b = n + 1;              /* going right */
-        SetDIBitsToDevice(w->f2f3e, w->f2616.left + n, w->f2616.top, 1, height, n, 0, 0, height, bits,
+        SetDIBitsToDevice(w->hdc, w->view.left + n, w->view.top, 1, height, n, 0, 0, height, bits,
                           info, DIB_PAL_COLORS);
         if (n > 0) {
             do {
@@ -449,8 +449,8 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
         }
     } else if (effect == 5) {
         /* a box growing from the middle */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         l = r = width / 2;
         t = bm = height / 2;
         n = width < height ? height : width;
@@ -476,8 +476,8 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
     } else if (effect == 6) {
         /* a box shrinking from the edges (its sides cross over and keep going: the original
          * passes the negative sizes on) */
-        width = w->f261e;
-        height = w->f2620;
+        width = w->width;
+        height = w->height;
         l = 0;
         r = width - 1;
         t = 0;
@@ -503,7 +503,7 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
             } while (--n != 0);
         }
     } else {
-        return sub_1_0346(w, page);
+        return WAP_ShowPage(w, page);
     }
     return TRUE;
 
@@ -514,12 +514,12 @@ BOOL sub_1_0a48(WAP *w, int16_t page, int16_t effect)
 }
 
 /* 1:11a6 */
-/* Sets the wipe the next sub_1_0346 shows its page with. */
-BOOL sub_1_11a6(WAP *w, int16_t effect)
+/* Sets the wipe the next WAP_ShowPage shows its page with. */
+BOOL WAP_SetWipe(WAP *w, int16_t effect)
 {
     if (w == NULL)
         return FALSE;
-    w->f2626 = effect;
+    w->wipe = effect;
     return TRUE;
 }
 
@@ -535,56 +535,56 @@ BOOL WAP_InitPats(WAP *w, uint16_t arg)
     mem = GlobalAlloc(GMEM_FIXED, 0x400 * sizeof(WAPPAT))         /* 0xA000 */;
     if (mem == NULL)
         return FALSE;
-    w->f4bb2 = GlobalLock(mem);
-    if (w->f4bb2 == NULL)
+    w->pats = GlobalLock(mem);
+    if (w->pats == NULL)
         return FALSE;
-    w->f4bb6 = mem;
+    w->pats_mem = mem;
     return TRUE;
 }
 
 /* 1:1226 */
 /* Adds a pat (image frame drawn at x, y) to this frame's list; NULL when the list is full. */
-WAPPAT *sub_1_1226(WAP *w, int16_t x, int16_t y, int16_t image, int16_t frame)
+WAPPAT *WAP_AddPat(WAP *w, int16_t x, int16_t y, int16_t image, int16_t frame)
 {
     uint16_t n;
     WAPPAT *pat;
 
-    if (w->f4bae >= 0x400)
+    if (w->pat_count >= 0x400)
         return NULL;
-    n = w->f4bae++;
-    pat = &w->f4bb2[n];
-    pat->f00 = n;
-    pat->f02 = x;
-    pat->f04 = y;
-    pat->f06 = image;
-    pat->f08 = frame;
-    pat->f0a = 0;
-    pat->f0c = 0;
-    pat->f18 = -1;
-    pat->f0e = -1;
+    n = w->pat_count++;
+    pat = &w->pats[n];
+    pat->index = n;
+    pat->x = x;
+    pat->y = y;
+    pat->image = image;
+    pat->frame = frame;
+    pat->flags = 0;
+    pat->draw_flags = 0;
+    pat->drawn_left = -1;
+    pat->clip_left = -1;
     return pat;
 }
 
 /* 1:12b4 */
-/* Draws every pat on page 1: RLE images (flag 1) with sub_1_1336, the others with sub_1_179a.
+/* Draws every pat on page 1: RLE images (flag 1) with WAP_DrawPatNoClip, the others with WAP_DrawPat.
  * Returns how many were drawn. */
-uint16_t sub_1_12b4(WAP *w)
+uint16_t WAP_DrawPats(WAP *w)
 {
     uint16_t drawn = 0;
     uint16_t i = 0;
     WAPPAT *pat;
 
-    if (w->f4bae != 0) {
+    if (w->pat_count != 0) {
         do {
-            pat = &w->f4bb2[i];
-            if (pat->f00 != -1) {
-                if (pat->f0c & 1)
-                    drawn += sub_1_1336(w, pat);
+            pat = &w->pats[i];
+            if (pat->index != -1) {
+                if (pat->draw_flags & 1)
+                    drawn += WAP_DrawPatNoClip(w, pat);
                 else
-                    drawn += sub_1_179a(w, pat);
+                    drawn += WAP_DrawPat(w, pat);
             }
             i++;
-        } while (w->f4bae > i);
+        } while (w->pat_count > i);
     }
     return drawn;
 }
@@ -593,7 +593,7 @@ uint16_t sub_1_12b4(WAP *w)
 /* Draws a pat whose image frame is RLE8, centred on (x, y), on page 1, and (unless its flag f0a 1
  * says not to) copies the rectangle to page 2 as well. Not clipped: a pat partly outside the view
  * is not drawn. Records the rectangle drawn in f18 to f26. */
-BOOL sub_1_1336(WAP *w, WAPPAT *pat)
+BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat)
 {
     int16_t imgi, fr, iw, ih, x0, y0, y, ytop;
     WAPIMAGE *img;
@@ -604,37 +604,37 @@ BOOL sub_1_1336(WAP *w, WAPPAT *pat)
     uint32_t k;
     uint16_t n;
 
-    if (pat->f00 == -1 || pat->f06 == 0 || pat->f08 == 0)
+    if (pat->index == -1 || pat->image == 0 || pat->frame == 0)
         return FALSE;
-    imgi = pat->f06 - 1;
-    fr = pat->f08 - 1;
+    imgi = pat->image - 1;
+    fr = pat->frame - 1;
     img = &w->images[imgi];
-    iw = img->f04;
-    ih = img->f06;
-    x0 = pat->f02 - (int16_t)((uint16_t)iw >> 1) + 1;
-    y0 = pat->f04 - (int16_t)((uint16_t)ih >> 1) + 1;
+    iw = img->width;
+    ih = img->height;
+    x0 = pat->x - (int16_t)((uint16_t)iw >> 1) + 1;
+    y0 = pat->y - (int16_t)((uint16_t)ih >> 1) + 1;
     if (x0 < 0 || y0 < 0)
         return FALSE;
-    if ((uint16_t)w->f261e < (uint16_t)(iw + x0))
+    if ((uint16_t)w->width < (uint16_t)(iw + x0))
         return FALSE;
-    if ((uint16_t)w->f2620 < (uint16_t)(ih + y0))
+    if ((uint16_t)w->height < (uint16_t)(ih + y0))
         return FALSE;
 
-    src = img->f18 + img->f10[fr];
+    src = img->data + img->frame_offset[fr];
     y = ih + y0 - 1;            /* RLE8 starts at the bottom row */
     ytop = y0;
-    pat->f18 = x0;
-    pat->f1a = y0;
-    pat->f1c = x0 + iw - 1;
-    pat->f1e = y;
-    pat->f20 = pat->f1c - pat->f18 + 1;
-    pat->f22 = pat->f1e - pat->f1a + 1;
-    pat->f24 = (int32_t)(w->f37ae[y0] + (int32_t)pat->f18);
-    pat->f16 = w->f2620 - pat->f22 - y0;
-    dst = w->f2f40 + w->f37ae[y] + (int32_t)x0;
+    pat->drawn_left = x0;
+    pat->drawn_top = y0;
+    pat->drawn_right = x0 + iw - 1;
+    pat->drawn_bottom = y;
+    pat->drawn_width = pat->drawn_right - pat->drawn_left + 1;
+    pat->drawn_height = pat->drawn_bottom - pat->drawn_top + 1;
+    pat->drawn_offset = (int32_t)(w->row_offset[y0] + (int32_t)pat->drawn_left);
+    pat->dib_y = w->height - pat->drawn_height - y0;
+    dst = w->page1 + w->row_offset[y] + (int32_t)x0;
 
     if (y >= y0) {
-        rowp = &w->f37ae[y];
+        rowp = &w->row_offset[y];
         do {
             c1 = *src++;
             c2 = *src++;
@@ -651,7 +651,7 @@ BOOL sub_1_1336(WAP *w, WAPPAT *pat)
                  * used then) */
                 y--;
                 rowp--;
-                dst = w->f2f40 + *rowp + (int32_t)x0;
+                dst = w->page1 + *rowp + (int32_t)x0;
             } else if (c2 == 1) {
                 break;              /* end of bitmap */
             } else {
@@ -664,28 +664,28 @@ BOOL sub_1_1336(WAP *w, WAPPAT *pat)
         } while (y >= ytop);
     }
 
-    if (pat->f0a & 1)
+    if (pat->flags & 1)
         return TRUE;
 
     /* copy the rectangle to page 2, a row at a time from the top, in whole dwords (one more than
      * the width needs) */
-    ofs = (uint32_t)pat->f24;
-    ry = pat->f1a;
-    if ((uint32_t)ry > (uint32_t)(int32_t)pat->f1e)
+    ofs = (uint32_t)pat->drawn_offset;
+    ry = pat->drawn_top;
+    if ((uint32_t)ry > (uint32_t)(int32_t)pat->drawn_bottom)
         return TRUE;
     do {
-        uint8_t *s = w->f2f40 + ofs;
-        uint8_t *d = w->f2f44 + ofs;
+        uint8_t *s = w->page1 + ofs;
+        uint8_t *d = w->page2 + ofs;
         k = 0;
         do {
             memcpy(d, s, 4);
             s += 4;
             d += 4;
             k++;
-        } while ((uint32_t)((uint16_t)pat->f20 >> 2) >= k);
-        ofs -= (uint16_t)w->f37ac;
+        } while ((uint32_t)((uint16_t)pat->drawn_width >> 2) >= k);
+        ofs -= (uint16_t)w->stride;
         ry++;
-    } while ((uint32_t)(int32_t)pat->f1e >= (uint32_t)ry);
+    } while ((uint32_t)(int32_t)pat->drawn_bottom >= (uint32_t)ry);
     return TRUE;
 }
 
@@ -693,7 +693,7 @@ BOOL sub_1_1336(WAP *w, WAPPAT *pat)
 /* Two rectangles (left, top, right, bottom) close enough: each left and right edge within dx of
  * the other's, each top and bottom within dy. If so, out gets the rectangle around both, its
  * width and height, and the smaller of ka and kb; returns TRUE. A rectangle with left -1 is none. */
-BOOL sub_2_a220(const int16_t *a, uint16_t ka, const int16_t *b, uint16_t kb, int16_t dx,
+BOOL WAP_MergeRects(const int16_t *a, uint16_t ka, const int16_t *b, uint16_t kb, int16_t dx,
                 int16_t dy, int16_t *out)
 {
     int16_t d;
@@ -724,7 +724,7 @@ BOOL sub_2_a220(const int16_t *a, uint16_t ka, const int16_t *b, uint16_t kb, in
 
 /* 2:a30c */
 /* Reads the RLE8 bits of a BMP (bih->biSizeImage bytes from f) and unpacks them into page 1 or 2. */
-BOOL sub_2_a30c(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page)
+BOOL WAP_LoadPageRLE(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page)
 {
     HGLOBAL mem;
     uint8_t *buf, *src, *dst, *p, *pagebits;
@@ -771,12 +771,12 @@ read_done:
     }
 
     /* the first row in the file is the bottom one */
-    y = w->f2620 - 1;
-    pagebits = page == 1 ? w->f2f40 : w->f2f44;
-    dst = pagebits + w->f37ae[y];
+    y = w->height - 1;
+    pagebits = page == 1 ? w->page1 : w->page2;
+    dst = pagebits + w->row_offset[y];
     src = buf;
     if (y >= 0) {
-        rowp = &w->f37ae[y];
+        rowp = &w->row_offset[y];
         do {
             c1 = *src++;
             c2 = *src++;
@@ -791,7 +791,7 @@ read_done:
                 /* end of line (rowp may step before rowofs[0] at the end; not used then) */
                 rowp--;
                 y--;
-                dst = (page == 1 ? w->f2f40 : w->f2f44) + *rowp;
+                dst = (page == 1 ? w->page1 : w->page2) + *rowp;
             } else if (c2 == 1) {
                 break;
             } else {
@@ -827,56 +827,56 @@ WAP *WAP_Init(HWND hwnd, int16_t arg)
     }
     dc = GetDC(NULL);
     if (GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE)
-        w->f8f28 = 1;
+        w->pal_device_init = 1;
     else
-        w->f8f28 = 0;
+        w->pal_device_init = 0;
     ReleaseDC(NULL, dc);
-    w->f8f24 = mem;
-    w->f8f26 = hwnd;
+    w->self_mem = mem;
+    w->hwnd = hwnd;
     w->f8f2a = arg;
 
-    w->f0000 = 0;
+    w->image_count = 0;
     w->f0002 = 0;
     w->f1d06 = NULL;
-    w->f2616.left = 0;
-    w->f2616.right = 0;
-    w->f2616.top = 0;
-    w->f2616.bottom = 0;
-    w->f261e = 0;
-    w->f2620 = 0;
+    w->view.left = 0;
+    w->view.right = 0;
+    w->view.top = 0;
+    w->view.bottom = 0;
+    w->width = 0;
+    w->height = 0;
     w->f2622 = 0;
-    w->f2f3e = NULL;
-    w->f2f40 = NULL;
-    w->f2f44 = NULL;
+    w->hdc = NULL;
+    w->page1 = NULL;
+    w->page2 = NULL;
     w->f37a0 = 0;
     w->f37a2 = 0;
     w->f37a4 = 0;
-    w->f37a8 = 0;
-    w->f37ac = 0;
-    w->f4bae = 0;
+    w->page_size = 0;
+    w->stride = 0;
+    w->pat_count = 0;
     w->f4bb0 = 0;
-    w->f4bb8 = 0;
-    w->f4bba = -1;
-    w->f4bbc = 0;
-    w->f4bbe = 0;
-    w->f4bc0 = 0;
-    w->f4bc2 = 0;
-    w->f4bc4 = 0;
-    w->f4bc6 = 0;
-    w->f85ce = 0;
-    w->f85cc = 0;
-    w->f85d0 = 0;
-    w->f85d2 = 0;
-    w->f85d4 = 0;
-    w->f85d6 = 0;
-    w->f85d8 = 0;
-    w->f85de = 0;
-    w->f85dc = 0;
-    w->f85e0 = 0;
-    w->f85e2 = 0;
-    w->f85e4 = 0;
-    w->f85e6 = 0;
-    w->f85e8 = 0;
+    w->room_count = 0;
+    w->room = -1;
+    w->tile_height = 0;
+    w->tile_width = 0;
+    w->map_left = 0;
+    w->map_top = 0;
+    w->map_rows = 0;
+    w->map_cols = 0;
+    w->class1_size = 0;
+    w->class2_size = 0;
+    w->class3_size = 0;
+    w->class4_size = 0;
+    w->class5_size = 0;
+    w->class6_size = 0;
+    w->class7_size = 0;
+    w->class1_used = 0;
+    w->class2_used = 0;
+    w->class3_used = 0;
+    w->class4_used = 0;
+    w->class5_used = 0;
+    w->class6_used = 0;
+    w->class7_used = 0;
     w->f85ca = 0;
     return w;
 }
@@ -884,7 +884,7 @@ WAP *WAP_Init(HWND hwnd, int16_t arg)
 /* 2:a77a */
 /* Frees everything: the images' memory, the palettes, the pages, the rooms' memory, the sprites
  * and the context itself. */
-void sub_2_a77a(WAP *w)
+void WAP_Done(WAP *w)
 {
     int i;
     WAPIMAGE *img;
@@ -893,60 +893,60 @@ void sub_2_a77a(WAP *w)
     /* A handle is cleared only when GlobalFree fails (it returns NULL on success): a bug, kept. */
     if (w != NULL) {
         for (i = 0, img = w->images; i < 0x100; i++, img++) {
-            if (img->f0a != NULL) {
-                GlobalUnlock(img->f0a);
-                if (GlobalFree(img->f0a) != NULL)
-                    img->f0a = NULL;
+            if (img->frame_offset_mem != NULL) {
+                GlobalUnlock(img->frame_offset_mem);
+                if (GlobalFree(img->frame_offset_mem) != NULL)
+                    img->frame_offset_mem = NULL;
             }
-            if (img->f0c != NULL) {
-                GlobalUnlock(img->f0c);
-                if (GlobalFree(img->f0c) != NULL)
-                    img->f0c = NULL;
+            if (img->frame_size_mem != NULL) {
+                GlobalUnlock(img->frame_size_mem);
+                if (GlobalFree(img->frame_size_mem) != NULL)
+                    img->frame_size_mem = NULL;
             }
-            if (img->f0e != NULL) {
-                GlobalUnlock(img->f0e);
-                if (GlobalFree(img->f0e) != NULL)
-                    img->f0e = NULL;
+            if (img->data_mem != NULL) {
+                GlobalUnlock(img->data_mem);
+                if (GlobalFree(img->data_mem) != NULL)
+                    img->data_mem = NULL;
             }
         }
         if (w->f1d06 != NULL)
             DeleteObject(w->f1d06);
     }
     if (w != NULL) {
-        if (w->f2f3a != NULL) {
-            GlobalUnlock(w->f2f3a);
-            if (GlobalFree(w->f2f3a) != NULL)
-                w->f2f3a = NULL;
+        if (w->page1_mem != NULL) {
+            GlobalUnlock(w->page1_mem);
+            if (GlobalFree(w->page1_mem) != NULL)
+                w->page1_mem = NULL;
         }
-        if (w->f2f3c != NULL) {
-            GlobalUnlock(w->f2f3c);
-            if (GlobalFree(w->f2f3c) != NULL)
-                w->f2f3c = NULL;
+        if (w->page2_mem != NULL) {
+            GlobalUnlock(w->page2_mem);
+            if (GlobalFree(w->page2_mem) != NULL)
+                w->page2_mem = NULL;
         }
         if (w->f262a != NULL)
             DeleteObject(w->f262a);
     }
     if (w != NULL) {
         for (i = 0, room = w->rooms; i < 0x100; i++, room++) {
-            if (room->f12 != NULL) {
-                GlobalUnlock(room->f12);
-                if (GlobalFree(room->f12) != NULL)
-                    room->f12 = NULL;
+            if (room->tile_map_mem != NULL) {
+                GlobalUnlock(room->tile_map_mem);
+                if (GlobalFree(room->tile_map_mem) != NULL)
+                    room->tile_map_mem = NULL;
             }
-            if (room->f18 != NULL) {
-                GlobalUnlock(room->f18);
-                if (GlobalFree(room->f18) != NULL)
-                    room->f18 = NULL;
+            if (room->objects_mem != NULL) {
+                GlobalUnlock(room->objects_mem);
+                if (GlobalFree(room->objects_mem) != NULL)
+                    room->objects_mem = NULL;
             }
         }
     }
     if (w != NULL) {
-        if (w->f8610 != NULL) {
-            GlobalUnlock(w->f8610);
-            GlobalFree(w->f8610);
+        if (w->sprites_mem != NULL) {
+            GlobalUnlock(w->sprites_mem);
+            GlobalFree(w->sprites_mem);
         }
     }
     /* the original does this even when w is NULL (and would fault) */
-    GlobalUnlock(w->f8f24);
-    GlobalFree(w->f8f24);
+    GlobalUnlock(w->self_mem);
+    GlobalFree(w->self_mem);
 }

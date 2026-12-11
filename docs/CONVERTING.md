@@ -28,28 +28,27 @@ The rules
   original passes arguments on the stack left to right at increasing `bp` offsets: `[bp+6]` is the
   first argument of a far function, `[bp+4]` of a near one; a far pointer takes 4 bytes, a long 4.
 
-Names until things are understood
----------------------------------
+Names
+-----
 
-While the conversion is spread over several people (or several agents), names of things not yet
-understood are made from their offsets, so everyone's code fits together; they are renamed across
-the whole source once the picture is clear:
+The conversion was done with names made from offsets, so that everyone's code fitted together:
+fields after their offset in the record (`spr->f1e`), globals after their offset in the data
+segment (`g_2a6`), functions after their address (`sub_1_0346`). They have since been renamed
+(`spr->draw_flags`, `g_timerMs`, `WAP_ShowPage`); [NAMES.md](NAMES.md) maps old to new, for reading
+the reports in `docs/fields/` and the listing. What is still named by its offset is unknown, or
+means different things for different kinds of sprite (see the comment on `struct WAPSPRITE`).
 
-| What | Type | Unknown field or variable |
-|---|---|---|
-| The WAP context (`GlobalAlloc` 0x8F2C bytes, the far pointer at DS:29B2) | `WAP *w` | `w->f2616` |
-| An image record, 0x1C bytes, 256 of them at WAP+0x104 | `WAPIMAGE *img` = `&w->images[i]` | `img->f08` |
-| A room record, 0x1E bytes, 256 at WAP+0x67CA | `WAPROOM *room` = `&w->rooms[i]` | `room->f12` |
-| A sprite, 0xF6 bytes, up to 64 in the block at WAP+0x85EC | `WAPSPRITE *spr` | `spr->f0c` |
-| A global in the data segment | | `g_29b2` |
-| A local | | anything readable |
+To rename: write `KIND<TAB>old<TAB>new` lines (KIND is the struct's name, `GLOBAL` or `FUNC`) and run
+`python decomp/tools/rename.py names.tsv`. Fields are renamed from clang's syntax tree, so `f04` of a
+sprite and `f04` of an image are told apart. A rename must not change the compiled code: build the
+objects before and after with `-O2 -g0` and compare their `.text` and `.data` sections.
 
-Offsets are lower-case hex without leading zeros beyond what the original shows: `f08`, `f2616`,
-`f0c`. Offsets past 0x7FFF in the context show as negative in the listing (`es:[si - 0x70d8]` is
-`f8f28`, 0x10000 - 0x70D8). Arrays inside a record are named by their start (`w->f2f70[i]`).
+Style: functions `PascalCase` (`WAP_` for the engine, `Proc` at the end of a sprite behaviour, `Dlg`
+at the start of a dialog procedure), globals `g_camelCase`, fields `snake_case`. When reading the
+listing: offsets past 0x7FFF in the context show as negative (`es:[si - 0x70d8]` is 0x8F28).
 
-Known so far
-------------
+The original's layout
+----------------------
 
 WAP context (`WAP`):
 

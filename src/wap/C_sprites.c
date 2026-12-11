@@ -1,4 +1,4 @@
-/* WAP engine: images (MICRO1.IMG) and sprites.
+/* C_sprites.c: WAP engine: images (MICRO1.IMG) and sprites.
  * MICRO1.EXE 1:3D26-1:4CD8 and 1:70C8-1:75AE.
  */
 #include "wap.h"
@@ -30,13 +30,13 @@ int WAP_InitImages(WAP *w, int16_t limit)
     w->f0002 = limit;
     for (i = 0; i < 256; i++) {
         WAPIMAGE *img = &w->images[i];
-        img->f00 = -1;
-        img->f0a = 0;
-        img->f0c = 0;
-        img->f0e = 0;
-        img->f10 = NULL;
-        img->f14 = NULL;
-        img->f18 = NULL;
+        img->slot = -1;
+        img->frame_offset_mem = 0;
+        img->frame_size_mem = 0;
+        img->data_mem = 0;
+        img->frame_offset = NULL;
+        img->frame_size = NULL;
+        img->data = NULL;
     }
     return 1;
 }
@@ -76,12 +76,12 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
     if (e.index == -1)
         goto fail;
 
-    w->f0000++;
+    w->image_count++;
     img = &w->images[slot];
-    img->f00 = slot;
-    img->f02 = e.frames;
-    img->f04 = e.width;
-    img->f06 = e.height;
+    img->slot = slot;
+    img->frame_count = e.frames;
+    img->width = e.width;
+    img->height = e.height;
     img->f08 = e.f1a;
 
     _llseek(f, e.table, 0);
@@ -91,45 +91,45 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
 
     /* free what the slot held. Original bug: the handle is cleared only when GlobalFree fails
      * (it returns 0 on success); it is overwritten just below anyway */
-    if (img->f0a) {
-        GlobalUnlock(img->f0a);
-        if (GlobalFree(img->f0a))
-            img->f0a = 0;
+    if (img->frame_offset_mem) {
+        GlobalUnlock(img->frame_offset_mem);
+        if (GlobalFree(img->frame_offset_mem))
+            img->frame_offset_mem = 0;
     }
-    if (img->f0c) {
-        GlobalUnlock(img->f0c);
-        if (GlobalFree(img->f0c))
-            img->f0c = 0;
+    if (img->frame_size_mem) {
+        GlobalUnlock(img->frame_size_mem);
+        if (GlobalFree(img->frame_size_mem))
+            img->frame_size_mem = 0;
     }
-    if (img->f0e) {
-        GlobalUnlock(img->f0e);
-        if (GlobalFree(img->f0e))
-            img->f0e = 0;
+    if (img->data_mem) {
+        GlobalUnlock(img->data_mem);
+        if (GlobalFree(img->data_mem))
+            img->data_mem = 0;
     }
 
     /* on a failure from here on, what was allocated is not freed (as the original) */
     h = GlobalAlloc(GMEM_FIXED, bytes);
     if (!h)
         goto fail;
-    img->f0a = h;
-    img->f10 = GlobalLock(h);
-    if (img->f10 == NULL)
+    img->frame_offset_mem = h;
+    img->frame_offset = GlobalLock(h);
+    if (img->frame_offset == NULL)
         goto fail;
 
     h = GlobalAlloc(GMEM_FIXED, bytes);
     if (!h)
         goto fail;
-    img->f0c = h;
-    img->f14 = GlobalLock(h);
-    if (img->f14 == NULL)
+    img->frame_size_mem = h;
+    img->frame_size = GlobalLock(h);
+    if (img->frame_size == NULL)
         goto fail;
 
     h = GlobalAlloc(GMEM_FIXED, e.size);
     if (!h)
         goto fail;
-    img->f0e = h;
-    img->f18 = GlobalLock(h);
-    if (img->f18 == NULL)
+    img->data_mem = h;
+    img->data = GlobalLock(h);
+    if (img->data == NULL)
         goto fail;
 
     /* the frames, one after another; read in pieces of at most 32 KB */
@@ -138,7 +138,7 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
         len = sizes[i];
         _llseek(f, offs[i], 0);
         left = len;
-        p = img->f18 + at;
+        p = img->data + at;
         ok = 1;
         while (left > 0x8000) {
             if (_lread(f, p, 0x8000) != 0x8000) {
@@ -152,8 +152,8 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
             ok = _lread(f, p, (uint16_t)left) == (uint16_t)left;
         if (!ok)
             goto fail;
-        img->f10[i] = at;
-        img->f14[i] = len;
+        img->frame_offset[i] = at;
+        img->frame_size[i] = len;
         at += len;
     }
     _lclose(f);
@@ -206,35 +206,35 @@ int WAP_InitSprites(WAP *w, uint16_t n2, uint16_t n1, uint16_t n3, uint16_t n4, 
     if (total > 64)
         return 0;
     w->f85ca = f85ca;
-    w->f85ea = 0;
-    w->f85cc = n2;
-    w->f85ce = n1;
-    w->f85d0 = n3;
-    w->f85d2 = n4;
-    w->f85d4 = n5;
-    w->f85d6 = n6;
-    w->f85d8 = n7;
-    w->f85da = total;
+    w->sprites_live = 0;
+    w->class2_size = n2;
+    w->class1_size = n1;
+    w->class3_size = n3;
+    w->class4_size = n4;
+    w->class5_size = n5;
+    w->class6_size = n6;
+    w->class7_size = n7;
+    w->sprite_count = total;
 
     h = GlobalAlloc(GMEM_FIXED, (DWORD)total * sizeof(WAPSPRITE));
     if (!h)
         return 0;
-    w->f860c = GlobalLock(h);
-    if (w->f860c == NULL)
+    w->sprite_block = GlobalLock(h);
+    if (w->sprite_block == NULL)
         return 0;
-    w->f8610 = h;
-    for (i = 0; i < (uint16_t)w->f85da; i++)
-        w->f860c[i].f00 = -1;
+    w->sprites_mem = h;
+    for (i = 0; i < (uint16_t)w->sprite_count; i++)
+        w->sprite_block[i].id = -1;
 
-    block = w->f860c;
-    w->f85ec = block;
-    w->f85f0 = block;                                       /* class 2 */
-    w->f85f4 = block + n2;                                  /* class 1 */
-    w->f85f8 = block + (uint16_t)(n1 + n2);                 /* class 3 */
-    w->f85fc = block + (uint16_t)(n3 + n1 + n2);            /* class 4 */
-    w->f8600 = block + (uint16_t)(n4 + n3 + n1 + n2);       /* class 5 */
-    w->f8604 = block + (uint16_t)(n5 + n4 + n3 + n1 + n2);  /* class 6 */
-    w->f8608 = block + (uint16_t)(n6 + n5 + n4 + n3 + n1 + n2); /* class 7 */
+    block = w->sprite_block;
+    w->sprites = block;
+    w->class2_sprites = block;                                       /* class 2 */
+    w->class1_sprites = block + n2;                                  /* class 1 */
+    w->class3_sprites = block + (uint16_t)(n1 + n2);                 /* class 3 */
+    w->class4_sprites = block + (uint16_t)(n3 + n1 + n2);            /* class 4 */
+    w->class5_sprites = block + (uint16_t)(n4 + n3 + n1 + n2);       /* class 5 */
+    w->class6_sprites = block + (uint16_t)(n5 + n4 + n3 + n1 + n2);  /* class 6 */
+    w->class7_sprites = block + (uint16_t)(n6 + n5 + n4 + n3 + n1 + n2); /* class 7 */
     return 1;
 }
 
@@ -242,13 +242,13 @@ int WAP_InitSprites(WAP *w, uint16_t n2, uint16_t n1, uint16_t n3, uint16_t n4, 
 static WAPSPRITE *sprite_class(WAP *w, int16_t cls, uint16_t *size, int16_t **used)
 {
     switch (cls) {
-    case 1: *size = w->f85ce; *used = &w->f85de; return w->f85f4;
-    case 2: *size = w->f85cc; *used = &w->f85dc; return w->f85f0;
-    case 3: *size = w->f85d0; *used = &w->f85e0; return w->f85f8;
-    case 4: *size = w->f85d2; *used = &w->f85e2; return w->f85fc;
-    case 5: *size = w->f85d4; *used = &w->f85e4; return w->f8600;
-    case 6: *size = w->f85d6; *used = &w->f85e6; return w->f8604;
-    case 7: *size = w->f85d8; *used = &w->f85e8; return w->f8608;
+    case 1: *size = w->class1_size; *used = &w->class1_used; return w->class1_sprites;
+    case 2: *size = w->class2_size; *used = &w->class2_used; return w->class2_sprites;
+    case 3: *size = w->class3_size; *used = &w->class3_used; return w->class3_sprites;
+    case 4: *size = w->class4_size; *used = &w->class4_used; return w->class4_sprites;
+    case 5: *size = w->class5_size; *used = &w->class5_used; return w->class5_sprites;
+    case 6: *size = w->class6_size; *used = &w->class6_used; return w->class6_sprites;
+    case 7: *size = w->class7_size; *used = &w->class7_used; return w->class7_sprites;
     }
     return NULL;
 }
@@ -274,38 +274,38 @@ WAPSPRITE *WAP_AddSprite(WAP *w, SPRITEPROC proc, int16_t f02, int16_t cls)
     if (size == 0)
         return NULL;
     for (i = 0; i < size; i++, spr++)
-        if (spr->f00 == -1)
+        if (spr->id == -1)
             break;
     if (i == size)
         return NULL;
 
-    w->f85ea++;
-    spr->f00 = i;
-    spr->f02 = f02;
-    spr->fa6 = proc;
-    spr->fa2 = proc;
-    spr->faa = 0;
-    spr->fb2 = 0;
-    spr->f0c = 0;
-    spr->f0e = 0;
-    spr->f16 = 0;
-    spr->f64 = 0;
-    spr->f18 = cls;
-    spr->f70 = 1;
-    spr->f6a = 1;
-    spr->f76 = 0;
-    spr->f82 = 0;
-    spr->rc_e6.left = -1;
-    spr->rc_d4.left = -1;
-    spr->fba = -1;
-    spr->f1c = 0;
-    spr->f1e = 0;
+    w->sprites_live++;
+    spr->id = i;
+    spr->tag = f02;
+    spr->proc_default = proc;
+    spr->proc = proc;
+    spr->proc_hit = 0;
+    spr->proc_killed = 0;
+    spr->image = 0;
+    spr->frame = 0;
+    spr->wait = 0;
+    spr->damage = 0;
+    spr->cls = cls;
+    spr->state = 1;
+    spr->hit_state = 1;
+    spr->jump_step = 0;
+    spr->fall_step = 0;
+    spr->old_drawn.left = -1;
+    spr->drawn.left = -1;
+    spr->clip_left = -1;
+    spr->flags = 0;
+    spr->draw_flags = 0;
     spr->f92 = 0;
-    spr->f8e = 0;
-    spr->f96 = 0;
-    spr->f78 = 0;
-    spr->f84 = 0;
-    spr->f20 = 0;
+    spr->touched_by = 0;
+    spr->platform = 0;
+    spr->jump_table = 0;
+    spr->fall_table = 0;
+    spr->obj_flags = 0;
     return spr;
 }
 
@@ -334,13 +334,13 @@ int WAP_DelSprites(WAP *w, int16_t cls)
     if (spr == NULL)
         return 0;
     for (; size != 0; size--, spr++) {
-        if (spr->f00 != -1) {
-            spr->f00 = -1;
+        if (spr->id != -1) {
+            spr->id = -1;
             n++;
         }
     }
     *used = 0;
-    w->f85ea -= n;
+    w->sprites_live -= n;
     return n;
 }
 
@@ -350,13 +350,13 @@ static void sprite_free(WAP *w, WAPSPRITE *spr)
     uint16_t size;
     int16_t *used;
 
-    if (sprite_class(w, spr->f18, &size, &used))
+    if (sprite_class(w, spr->cls, &size, &used))
         (*used)--;
-    if ((spr->f20 & 0x2000) && (spr->f20 & 2))
-        spr->f9e->f52 |= 0x4000;
-    spr->f00 = -1;
-    spr->fa2 = NULL;
-    w->f85ea--;
+    if ((spr->obj_flags & 0x2000) && (spr->obj_flags & 2))
+        spr->obj->flags |= 0x4000;
+    spr->id = -1;
+    spr->proc = NULL;
+    w->sprites_live--;
 }
 
 /* 1:475E */
@@ -377,44 +377,44 @@ WAPSPRITE *WAP_RandomSprite(WAP *w, int16_t key)
     if (key != 666)
         return NULL;
     /* original: divides by zero if class 3 has no room */
-    r = (int16_t)(ms_rand() % (int16_t)w->f85d0);
+    r = (int16_t)(ms_rand() % (int16_t)w->class3_size);
     dir = ms_rand() % 101 > 50 ? 1 : -1;
     tries = 0;
-    first = w->f85ce + w->f85cc;
-    if ((int16_t)w->f85d0 <= 0)
+    first = w->class1_size + w->class2_size;
+    if ((int16_t)w->class3_size <= 0)
         return NULL;
     do {
-        spr = w->f860c + (uint16_t)(first + r);
-        if (spr->f00 != -1 && !(spr->f1c & 4) && spr->f50 > 0)
+        spr = w->sprite_block + (uint16_t)(first + r);
+        if (spr->id != -1 && !(spr->flags & 4) && spr->energy > 0)
             return spr;
         if (dir == 1) {
             r++;
-            if (!((int16_t)w->f85d0 > r))
+            if (!((int16_t)w->class3_size > r))
                 r = 0;
         } else {
             r--;
             if (r < 0)
-                r = (int16_t)w->f85d0 - 1;
+                r = (int16_t)w->class3_size - 1;
         }
         tries++;
-    } while ((int16_t)w->f85d0 > tries);
+    } while ((int16_t)w->class3_size > tries);
     return NULL;
 }
 
 /* 1:48FE: runs every sprite's behaviour, or counts down its wait; returns how many ran */
 int WAP_MoveSprites(WAP *w)
 {
-    WAPSPRITE *spr = w->f85ec;
+    WAPSPRITE *spr = w->sprites;
     int16_t n = 0, i;
 
-    for (i = 0; i < w->f85da; i++, spr++) {
-        if (spr->f00 == -1 || spr->fa2 == NULL)
+    for (i = 0; i < w->sprite_count; i++, spr++) {
+        if (spr->id == -1 || spr->proc == NULL)
             continue;
-        if (spr->f16 == 0) {
-            spr->fa2(spr);
+        if (spr->wait == 0) {
+            spr->proc(spr);
             n++;
         } else {
-            spr->f16--;
+            spr->wait--;
         }
     }
     return n;
@@ -423,16 +423,16 @@ int WAP_MoveSprites(WAP *w)
 /* 1:4968: draws every visible sprite onto page 1; returns how many were drawn */
 int WAP_DrawSprites(WAP *w)
 {
-    WAPSPRITE *spr = w->f85ec;
+    WAPSPRITE *spr = w->sprites;
     int16_t n = 0, i;
 
-    for (i = 0; i < w->f85da; i++, spr++) {
-        if (spr->f00 == -1 || (spr->f1c & 1) || (spr->f1e & 0x20))
+    for (i = 0; i < w->sprite_count; i++, spr++) {
+        if (spr->id == -1 || (spr->flags & 1) || (spr->draw_flags & 0x20))
             continue;
-        if (spr->f1e & 1)
+        if (spr->draw_flags & 1)
             n += WAP_DrawSpriteNoClip(w, spr);
         else
-            n += sub_1_4cd8(w, spr);
+            n += WAP_DrawSprite(w, spr);
     }
     return n;
 }
@@ -448,41 +448,41 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
     uint8_t *src, *dst;
     uint8_t count, code, n;
 
-    if (spr->f00 == -1 || spr->f0c == 0 || spr->f0e == 0)
+    if (spr->id == -1 || spr->image == 0 || spr->frame == 0)
         return 0;
-    image = spr->f0c - 1;
-    frame = spr->f0e - 1;
-    wd = w->images[image].f04;
-    ht = w->images[image].f06;
-    left = spr->f04 - (wd >> 1) + 1;
-    top = spr->f06 - (ht >> 1) + 1;
+    image = spr->image - 1;
+    frame = spr->frame - 1;
+    wd = w->images[image].width;
+    ht = w->images[image].height;
+    left = spr->x - (wd >> 1) + 1;
+    top = spr->y - (ht >> 1) + 1;
     if (left < 0 || (int16_t)top < 0)
         return 0;
-    if (w->f261e < (uint16_t)(wd + left))
+    if (w->width < (uint16_t)(wd + left))
         return 0;
     bottom = ht + top;
-    if (w->f2620 < bottom)
+    if (w->height < bottom)
         return 0;
 
-    spr->fd2 = w->f2620 - ht - top;     /* the first scan line, counted from the bottom */
-    spr->rc_d4.left = left;
-    spr->rc_d4.top = top;
-    spr->rc_d4.right = left + wd - 1;
-    spr->rc_d4.bottom = top + ht - 1;
-    spr->fdc = wd;
-    spr->fde = ht;
-    spr->fe0 = (int32_t)left + w->f37ae[top];
+    spr->drawn_row = w->height - ht - top;     /* the first scan line, counted from the bottom */
+    spr->drawn.left = left;
+    spr->drawn.top = top;
+    spr->drawn.right = left + wd - 1;
+    spr->drawn.bottom = top + ht - 1;
+    spr->drawn_width = wd;
+    spr->drawn_height = ht;
+    spr->drawn_ofs = (int32_t)left + w->row_offset[top];
 
     /* the frame is a BMP-style RLE8 picture, bottom row first */
-    dst = w->f2f40 + w->f37ae[bottom - 1] + (int32_t)left;
+    dst = w->page1 + w->row_offset[bottom - 1] + (int32_t)left;
     img = &w->images[image];
-    if (img->f00 == -1)
+    if (img->slot == -1)
         return 0;
-    if (img->f02 <= frame)
+    if (img->frame_count <= frame)
         return 0;
-    src = img->f18 + img->f10[frame];
+    src = img->data + img->frame_offset[frame];
     row = bottom - 1;
-    rowp = &w->f37ae[row];
+    rowp = &w->row_offset[row];
     while (row >= top) {        /* unsigned, as the original: relies on the end-of-picture code */
         count = *src++;
         code = *src++;
@@ -495,7 +495,7 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
         } else if (code == 0) {                 /* end of line: the row above */
             row--;
             rowp--;
-            dst = w->f2f40 + *rowp + (int32_t)left;
+            dst = w->page1 + *rowp + (int32_t)left;
         } else if (code == 1) {                 /* end of picture */
             break;
         } else {                                /* `code` pixels as they are, padded to a word */
@@ -513,60 +513,60 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
  * page 1 is cleaned under it from page 2 (the background). Sprites marked to go (f1c & 1) are freed. */
 int WAP_ShowSprites(WAP *w)
 {
-    int16_t vx = w->f2616.left, vy = w->f2616.top;
+    int16_t vx = w->view.left, vy = w->view.top;
     WAPSPRITE *spr;
     int16_t i, y, k;
     int16_t u[7];               /* left, top, right, bottom, width, height, first scan line */
     uint32_t ofs;
     uint8_t *dst, *src;
 
-    spr = w->f85ec;
-    for (i = 0; i < w->f85da; i++, spr++) {
-        if (spr->f00 == -1)
+    spr = w->sprites;
+    for (i = 0; i < w->sprite_count; i++, spr++) {
+        if (spr->id == -1)
             continue;
-        if (spr->f1c & 1)
-            spr->rc_d4.left = -1;
-        if (sub_2_a220((const int16_t *)&spr->rc_d4, spr->fd2, (const int16_t *)&spr->rc_e6, spr->fe4, 10, 10, u)) {
-            SetDIBitsToDevice(w->f2f3e, u[0] + vx, u[1] + vy, u[4], u[5], u[0], u[6], 0, w->f2620,
-                              w->f2f40, &w->f2f48, DIB_PAL_COLORS);
+        if (spr->flags & 1)
+            spr->drawn.left = -1;
+        if (WAP_MergeRects((const int16_t *)&spr->drawn, spr->drawn_row, (const int16_t *)&spr->old_drawn, spr->old_row, 10, 10, u)) {
+            SetDIBitsToDevice(w->hdc, u[0] + vx, u[1] + vy, u[4], u[5], u[0], u[6], 0, w->height,
+                              w->page1, &w->page1_info, DIB_PAL_COLORS);
         } else {
-            if (spr->rc_e6.left != -1)
-                SetDIBitsToDevice(w->f2f3e, spr->rc_e6.left + vx, spr->rc_e6.top + vy, spr->fee, spr->ff0,
-                                  spr->rc_e6.left, spr->fe4, 0, w->f2620, w->f2f40, &w->f2f48,
+            if (spr->old_drawn.left != -1)
+                SetDIBitsToDevice(w->hdc, spr->old_drawn.left + vx, spr->old_drawn.top + vy, spr->old_width, spr->old_height,
+                                  spr->old_drawn.left, spr->old_row, 0, w->height, w->page1, &w->page1_info,
                                   DIB_PAL_COLORS);
-            if (spr->rc_d4.left != -1)
-                SetDIBitsToDevice(w->f2f3e, spr->rc_d4.left + vx, spr->rc_d4.top + vy, spr->fdc, spr->fde,
-                                  spr->rc_d4.left, spr->fd2, 0, w->f2620, w->f2f40, &w->f2f48,
+            if (spr->drawn.left != -1)
+                SetDIBitsToDevice(w->hdc, spr->drawn.left + vx, spr->drawn.top + vy, spr->drawn_width, spr->drawn_height,
+                                  spr->drawn.left, spr->drawn_row, 0, w->height, w->page1, &w->page1_info,
                                   DIB_PAL_COLORS);
         }
-        spr->rc_e6 = spr->rc_d4;
-        spr->fee = spr->fdc;
-        spr->ff0 = spr->fde;
-        spr->fe4 = spr->fd2;
+        spr->old_drawn = spr->drawn;
+        spr->old_width = spr->drawn_width;
+        spr->old_height = spr->drawn_height;
+        spr->old_row = spr->drawn_row;
     }
 
-    spr = w->f85ec;
-    for (i = 0; i < w->f85da; i++, spr++) {
-        if (spr->f00 == -1)
+    spr = w->sprites;
+    for (i = 0; i < w->sprite_count; i++, spr++) {
+        if (spr->id == -1)
             continue;
-        if (spr->rc_d4.left != -1) {
-            spr->rc_d4.left = -1;
-            ofs = spr->fe0;
-            dst = w->f2f40 + ofs;
-            src = w->f2f44 + ofs;
-            for (y = spr->rc_d4.top; y <= spr->rc_d4.bottom; y++) {
+        if (spr->drawn.left != -1) {
+            spr->drawn.left = -1;
+            ofs = spr->drawn_ofs;
+            dst = w->page1 + ofs;
+            src = w->page2 + ofs;
+            for (y = spr->drawn.top; y <= spr->drawn.bottom; y++) {
                 /* (width / 4 + 1) longs: up to 4 bytes past the right edge */
-                for (k = 0; (int16_t)(spr->fdc >> 2) >= k; k++) {
+                for (k = 0; (int16_t)(spr->drawn_width >> 2) >= k; k++) {
                     memcpy(dst, src, 4);
                     dst += 4;
                     src += 4;
                 }
-                ofs -= w->f37ac;        /* bottom-up: the next row down the screen */
-                dst = w->f2f40 + ofs;
-                src = w->f2f44 + ofs;
+                ofs -= w->stride;        /* bottom-up: the next row down the screen */
+                dst = w->page1 + ofs;
+                src = w->page2 + ofs;
             }
         }
-        if ((spr->f1c & 1) && spr != NULL)
+        if ((spr->flags & 1) && spr != NULL)
             sprite_free(w, spr);
     }
     return 1;
@@ -576,19 +576,19 @@ int WAP_ShowSprites(WAP *w)
  * sprites marked to go are freed (after the whole window was redrawn) */
 int WAP_ForgetSprites(WAP *w)
 {
-    WAPSPRITE *spr = w->f85ec;
+    WAPSPRITE *spr = w->sprites;
     int16_t i;
 
-    for (i = 0; i < w->f85da; i++, spr++) {
-        if (spr->f00 == -1)
+    for (i = 0; i < w->sprite_count; i++, spr++) {
+        if (spr->id == -1)
             continue;
-        if ((spr->f1c & 1) && spr != NULL)
+        if ((spr->flags & 1) && spr != NULL)
             sprite_free(w, spr);
-        spr->rc_e6 = spr->rc_d4;
-        spr->fee = spr->fdc;
-        spr->ff0 = spr->fde;
-        spr->fe4 = spr->fd2;
-        spr->rc_d4.left = -1;
+        spr->old_drawn = spr->drawn;
+        spr->old_width = spr->drawn_width;
+        spr->old_height = spr->drawn_height;
+        spr->old_row = spr->drawn_row;
+        spr->drawn.left = -1;
     }
     return 1;
 }

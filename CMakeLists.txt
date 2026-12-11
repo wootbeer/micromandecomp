@@ -34,18 +34,18 @@ endif()
 # The WAP engine (segment 1 of MICRO1.EXE and the end of segment 2)
 set(WAP_SOURCES
 	src/wap/A_pages.c
-	src/wap/B_draw.c
-	src/wap/C_images.c
-	src/wap/D_draw2.c
+	src/wap/B_drawpat.c
+	src/wap/C_sprites.c
+	src/wap/D_drawsprite.c
 	src/wap/E_rooms.c
-	src/wap/F_sprites.c
+	src/wap/F_tiles.c
 	src/wap/sprite_io.c)
 
 # The game (segment 2)
 set(GAME_SOURCES
-	src/game/G_game.c
+	src/game/G_enemies.c
 	src/game/H_wndproc.c
-	src/game/I_objects.c
+	src/game/I_player.c
 	src/game/crt.c
 	src/game/data.c)
 

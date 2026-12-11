@@ -19,16 +19,18 @@ menus, dialogs, saves, sound effects and music. See [docs/PLAN.md](docs/PLAN.md)
 |---|---|---|
 | Analysis tools (NE reader, disassembler, resources) | `decomp/tools/` | done |
 | Function map, 214 functions | `decomp/functions.txt` | done |
-| WAP engine (segment 1) in C | `src/wap/` | done, names still being given |
-| Game (segment 2) in C | `src/game/` | done, names still being given |
+| WAP engine (segment 1) in C | `src/wap/` | done |
+| Game (segment 2) in C | `src/game/` | done |
+| Names for functions, globals and fields | [docs/NAMES.md](docs/NAMES.md) | done, a few unknown |
 | Windows 3.1 layer on SDL2 | `src/sys/` | done |
 | Windows, Linux, Steam Deck builds | `CMakeLists.txt` | done |
 | Android | | planned |
 
 The C keeps the original's structure: one C function for each function of the EXE, in the same order,
-each marked with its address (`/* 1:179A */`). Fields and globals are still named after their
-offsets (`spr->f1e`, `g_2a6`); the reports in `docs/fields/` say what each one is, and they are being
-renamed as they are understood. The original's bugs are kept and commented.
+each marked with its address (`/* 1:179A */`), and the structures note each field's offset in the
+original. Functions, globals and fields have real names (`JumpBossProc`, `g_timerMs`,
+`spr->draw_flags`); the few still named by their offset are unknown, or mean different things for
+different sprites. The original's bugs are kept and commented.
 
 Building
 --------

@@ -25,22 +25,22 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     switch (msg) {
     case WM_CREATE:
-        g_13c6 = hwnd;
-        sub_2_80de(g_2b7c, hwnd);           /* sound effects */
-        sub_1_bd72(g_2b7c, hwnd);           /* music */
-        if (g_2b8 <= 0) {                   /* the first run of this version */
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "NEWFEATURES", hwnd, (DLGPROC)proc);
+        g_mainWnd = hwnd;
+        Sound_Init(g_instance, hwnd);           /* sound effects */
+        Music_Init(g_instance, hwnd);           /* music */
+        if (g_newNumRuns <= 0) {                   /* the first run of this version */
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "NEWFEATURES", hwnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
         }
-        if (g_2b8 > 40) {                   /* the shareware nag */
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "REGISTRATION", hwnd, (DLGPROC)proc);
+        if (g_newNumRuns > 40) {                   /* the shareware nag */
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "REGISTRATION", hwnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
         }
         SetFocus(hwnd);
         GetCursorPos(&pt);
@@ -48,223 +48,223 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         ms_srand((uint16_t)pt.x);
         ms_srand((uint16_t)pt.y);
         ShowWindow(hwnd, SW_SHOWNORMAL);
-        g_198e = LoadAccelerators(g_2b7c, "MainAcc");
+        g_accel = LoadAccelerators(g_instance, "MainAcc");
 
         /* the view: 512 x 320 at (15, 15) in the window */
-        g_186c.left = 15;
-        g_186c.top = 15;
-        g_186c.right = 526;
-        g_186c.bottom = 334;
-        g_165a = GetDC(hwnd);
+        g_viewRect.left = 15;
+        g_viewRect.top = 15;
+        g_viewRect.right = 526;
+        g_viewRect.bottom = 334;
+        g_wndDC = GetDC(hwnd);
 
-        g_29b2 = WAP_Init(hwnd, 0);
-        if (g_29b2 == NULL)
+        g_wap = WAP_Init(hwnd, 0);
+        if (g_wap == NULL)
             MessageBox(NULL, "WAP_Init() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitImages(g_29b2, 0))
+        if (!WAP_InitImages(g_wap, 0))
             MessageBox(NULL, "WAP_InitImages() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitPages(g_29b2, g_186c, g_165a, 0))
+        if (!WAP_InitPages(g_wap, g_viewRect, g_wndDC, 0))
             MessageBox(NULL, "WAP_InitPages() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitPats(g_29b2, 0))
+        if (!WAP_InitPats(g_wap, 0))
             MessageBox(NULL, "WAP_InitPats() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitRooms(g_29b2, 0))
+        if (!WAP_InitRooms(g_wap, 0))
             MessageBox(NULL, "WAP_InitRooms() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitSprites(g_29b2, 3, 1, 6, 15, 6, 5, 2, 0))
+        if (!WAP_InitSprites(g_wap, 3, 1, 6, 15, 6, 5, 2, 0))
             MessageBox(NULL, "WAP_InitSprites() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_InitPal(g_29b2, 0))
+        if (!WAP_InitPal(g_wap, 0))
             MessageBox(NULL, "WAP_InitPal() failed...", "MicroMan", MB_ICONASTERISK);
-        sub_1_adbc(g_29b2, "micro1.img");   /* the palette */
-        if (!WAP_LoadPage(g_29b2, "micro1.pg1", 2))
+        WAP_LoadPal(g_wap, "micro1.img");   /* the palette */
+        if (!WAP_LoadPage(g_wap, "micro1.pg1", 2))
             MessageBox(NULL, "WAP_LoadPage() failed...", "MicroMan", MB_ICONASTERISK);
-        if (g_29b0 == 256 && g_302 != 0)
-            sub_1_0a48(g_29b2, 2, g_28e ? 99 : 0);
-        if (!WAP_LoadPage(g_29b2, "micro1.pg2", 1))
+        if (g_numColours == 256 && g_paletteDevice != 0)
+            WAP_WipePage(g_wap, 2, g_fancyWipes ? 99 : 0);
+        if (!WAP_LoadPage(g_wap, "micro1.pg2", 1))
             MessageBox(NULL, "WAP_LoadPage() failed...", "MicroMan", MB_ICONASTERISK);
-        if (!WAP_LoadImage(g_29b2, "micro1.img"))
+        if (!WAP_LoadImage(g_wap, "micro1.img"))
             MessageBox(NULL, "WAP_LoadImage() failed...", "MicroMan", MB_ICONASTERISK);
-        if (g_29b0 == 256 && g_302 != 0 && g_292 != 0) {    /* RemapPal */
-            sub_1_b1d4(g_29b2);
-            sub_1_b3cc(g_29b2);
-            sub_1_b6a4(g_29b2);
-            sub_1_aeb0(g_29b2);
-            sub_1_0346(g_29b2, 2);
+        if (g_numColours == 256 && g_paletteDevice != 0 && g_remapPal != 0) {    /* RemapPal */
+            WAP_IdentityPal(g_wap);
+            WAP_RemapImages(g_wap);
+            WAP_RemapPages(g_wap);
+            WAP_RealizePal(g_wap);
+            WAP_ShowPage(g_wap, 2);
         } else {
-            sub_1_af8e(g_29b2);
-            sub_1_b3cc(g_29b2);
-            sub_1_b6a4(g_29b2);
-            sub_1_0a48(g_29b2, 2, g_28e ? 99 : 0);
+            WAP_Remap16(g_wap);
+            WAP_RemapImages(g_wap);
+            WAP_RemapPages(g_wap);
+            WAP_WipePage(g_wap, 2, g_fancyWipes ? 99 : 0);
         }
-        if (!WAP_LoadRooms(g_29b2, "micro1.rmp"))
+        if (!WAP_LoadRooms(g_wap, "micro1.rmp"))
             MessageBox(NULL, "WAP_LoadRooms() failed...", "MicroMan", MB_ICONASTERISK);
-        g_29b2->f4bba = 0;
+        g_wap->room = 0;
 
         /* the behaviour of each kind of sprite the rooms can place */
-        WAP_SetObjectProc(g_29b2, sub_2_0000, 1);
-        WAP_SetObjectProc(g_29b2, sub_2_2fb0, 2);
-        WAP_SetObjectProc(g_29b2, sub_2_5a34, 3);
-        WAP_SetObjectProc(g_29b2, sub_2_3052, 4);
-        WAP_SetObjectProc(g_29b2, sub_2_30f0, 5);
-        WAP_SetObjectProc(g_29b2, sub_2_6666, 6);
-        WAP_SetObjectProc(g_29b2, sub_2_0b0c, 7);
-        WAP_SetObjectProc(g_29b2, sub_2_0d26, 8);
-        WAP_SetObjectProc(g_29b2, sub_2_10d8, 9);
-        WAP_SetObjectProc(g_29b2, sub_2_1352, 10);
-        WAP_SetObjectProc(g_29b2, sub_2_15d4, 11);
-        WAP_SetObjectProc(g_29b2, sub_2_1954, 12);
-        WAP_SetObjectProc(g_29b2, sub_2_5e6a, 13);
-        WAP_SetObjectProc(g_29b2, sub_2_5fee, 14);
-        WAP_SetObjectProc(g_29b2, sub_2_5baa, 15);
-        WAP_SetObjectProc(g_29b2, sub_2_5ce0, 16);
-        WAP_SetObjectProc(g_29b2, sub_2_1c50, 17);
-        WAP_SetObjectProc(g_29b2, sub_2_1e2c, 18);
-        WAP_SetObjectProc(g_29b2, sub_2_1f0e, 19);
-        WAP_SetObjectProc(g_29b2, sub_2_2126, 20);
-        WAP_SetObjectProc(g_29b2, sub_2_2240, 21);
-        WAP_SetObjectProc(g_29b2, sub_2_24e2, 22);
-        WAP_SetObjectProc(g_29b2, sub_2_62e4, 23);
-        WAP_SetObjectProc(g_29b2, sub_2_276e, 24);
-        WAP_SetObjectProc(g_29b2, sub_2_6394, 25);
-        WAP_SetObjectProc(g_29b2, sub_2_2b2e, 26);
-        WAP_SetObjectProc(g_29b2, sub_2_65b4, 27);
+        WAP_SetObjectProc(g_wap, WalkerProc, 1);
+        WAP_SetObjectProc(g_wap, MirrorXYProc, 2);
+        WAP_SetObjectProc(g_wap, PlatformProc, 3);
+        WAP_SetObjectProc(g_wap, MirrorXProc, 4);
+        WAP_SetObjectProc(g_wap, MirrorYProc, 5);
+        WAP_SetObjectProc(g_wap, FlipTileProc, 6);
+        WAP_SetObjectProc(g_wap, FloorGunnerProc, 7);
+        WAP_SetObjectProc(g_wap, OpenerAimProc, 8);
+        WAP_SetObjectProc(g_wap, PatrolShooterProc, 9);
+        WAP_SetObjectProc(g_wap, WanderShooterProc, 10);
+        WAP_SetObjectProc(g_wap, FlyerProc, 11);
+        WAP_SetObjectProc(g_wap, JumpBossProc, 12);
+        WAP_SetObjectProc(g_wap, PowerUpProc, 13);
+        WAP_SetObjectProc(g_wap, TeleporterProc, 14);
+        WAP_SetObjectProc(g_wap, PlatformStopProc, 15);
+        WAP_SetObjectProc(g_wap, PlatformRideProc, 16);
+        WAP_SetObjectProc(g_wap, ThrowerProc, 17);
+        WAP_SetObjectProc(g_wap, FastWalkerProc, 18);
+        WAP_SetObjectProc(g_wap, OpenerDiagProc, 19);
+        WAP_SetObjectProc(g_wap, MagnetProc, 20);
+        WAP_SetObjectProc(g_wap, FlyInShooterProc, 21);
+        WAP_SetObjectProc(g_wap, StretcherProc, 22);
+        WAP_SetObjectProc(g_wap, EnergyItemProc, 23);
+        WAP_SetObjectProc(g_wap, DrifterProc, 24);
+        WAP_SetObjectProc(g_wap, SpringboardProc, 25);
+        WAP_SetObjectProc(g_wap, PatrolBossProc, 26);
+        WAP_SetObjectProc(g_wap, SaveDiskProc, 27);
 
         /* the timer: MICRO1.DLL's when it can tick at 25 ms or less, else a 55 ms SetTimer */
         if (TIMER_EXIST() && (int16_t)TIMER_GETMIN() <= 25)
-            g_2a8 = 1;
+            g_dllTimerOk = 1;
         else
-            g_2a8 = 0;
-        if (!g_2a8) {
+            g_dllTimerOk = 0;
+        if (!g_dllTimerOk) {
             menu = GetMenu(hwnd);
             if (menu) {
                 EnableMenuItem(menu, IDM_SETSPEED, MF_GRAYED);
                 DrawMenuBar(hwnd);
             }
         }
-        speed = g_2a6;
+        speed = g_timerMs;
         ok = FALSE;
-        if (g_2a8 && speed != 55) {
-            if (g_2a2) {
-                KillTimer(g_13c6, g_16dc);
-                g_2a2 = 0;
+        if (g_dllTimerOk && speed != 55) {
+            if (g_winTimerOn) {
+                KillTimer(g_mainWnd, g_timerId);
+                g_winTimerOn = 0;
             }
-            if (g_2a0)
+            if (g_dllTimerOn)
                 TIMER_DONE();
-            ok = TIMER_INIT(speed, 3, g_13c6);
-            g_2a0 = 1;
+            ok = TIMER_INIT(speed, 3, g_mainWnd);
+            g_dllTimerOn = 1;
         }
         if (!ok) {
-            if (g_2a0) {
+            if (g_dllTimerOn) {
                 TIMER_DONE();
-                g_2a0 = 0;
+                g_dllTimerOn = 0;
             }
-            if (!g_2a2) {
-                g_16dc = SetTimer(g_13c6, 1, 55, NULL);
-                g_2a2 = 1;
+            if (!g_winTimerOn) {
+                g_timerId = SetTimer(g_mainWnd, 1, 55, NULL);
+                g_winTimerOn = 1;
             }
         }
-        g_2a6 = speed;
+        g_timerMs = speed;
 
-        if (g_2b8 <= 0)
+        if (g_newNumRuns <= 0)
             SendMessage(hwnd, WM_COMMAND, IDM_SETSPEED, 0);
 
         /* the title: page 2 first, shown for longer the faster the timer */
-        g_186a = 1;
-        g_13c8 = 35;
-        if (g_2a6 < 55)
-            g_13c8 = 55;
-        if (g_2a6 < 45)
-            g_13c8 += 20;
-        if (g_2a6 < 35)
-            g_13c8 += 20;
-        g_2b8c = 2;
-        g_2e6 = 1;
-        if (!sub_1_b980("micro1.gsf"))      /* no saved games file yet: make one */
-            sub_1_b91e("micro1.gsf");
+        g_titleStage = 1;
+        g_titleCountdown = 35;
+        if (g_timerMs < 55)
+            g_titleCountdown = 55;
+        if (g_timerMs < 45)
+            g_titleCountdown += 20;
+        if (g_timerMs < 35)
+            g_titleCountdown += 20;
+        g_titlePage = 2;
+        g_titleShowing = 1;
+        if (!Save_ReadFile("micro1.gsf"))      /* no saved games file yet: make one */
+            Save_CreateFile("micro1.gsf");
         SendMessage(hwnd, WM_COMMAND, IDM_GAMESTOPPED, 0);
         GetAsyncKeyState(VK_SPACE);
-        g_29a = 0;
-        g_2b6++;
-        g_2b8++;
+        g_titleMusicCount = 0;
+        g_numRuns++;
+        g_newNumRuns++;
         break;
 
     case WM_DESTROY:
-        g_280 = 1;
+        g_quitting = 1;
         PostQuitMessage(0);
         break;
 
     case WM_ACTIVATE:
-        if (g_29b2 == NULL)
+        if (g_wap == NULL)
             break;
         if (wParam == 0) {                  /* deactivated: silence */
-            g_29e = 1;
-            sub_2_871c(0);
-            sub_1_bee0();
-        } else if (g_29e) {
-            g_29e = 0;
-            sub_2_871c(1);
+            g_inactive = 1;
+            Sound_Activate(0);
+            Music_Pause();
+        } else if (g_inactive) {
+            g_inactive = 0;
+            Sound_Activate(1);
             SetFocus(hwnd);
-            sub_1_bf0a();
+            Music_Resume();
         }
         break;
 
     case WM_PAINT:
-        g_282 = 1;
-        g_165a = BeginPaint(hwnd, &ps);     /* the paint DC is kept, after EndPaint: as the original */
+        g_busy = 1;
+        g_wndDC = BeginPaint(hwnd, &ps);     /* the paint DC is kept, after EndPaint: as the original */
         EndPaint(hwnd, &ps);
-        if (g_29b2 == NULL || g_280)
-            break;                          /* leaves g_282 set, as the original */
-        sub_1_aeb0(g_29b2);
-        if (g_2e6) {                        /* the title */
-            sub_1_0a48(g_29b2, g_2b8c, g_28e ? 99 : 0);
+        if (g_wap == NULL || g_quitting)
+            break;                          /* leaves g_busy set, as the original */
+        WAP_RealizePal(g_wap);
+        if (g_titleShowing) {                        /* the title */
+            WAP_WipePage(g_wap, g_titlePage, g_fancyWipes ? 99 : 0);
         } else {
-            WAP_SetRoom(g_29b2, g_29b2->f4bba);
-            WAP_DrawSprites(g_29b2);
-            sub_1_0602(g_29b2);
+            WAP_SetRoom(g_wap, g_wap->room);
+            WAP_DrawSprites(g_wap);
+            WAP_ShowFrame(g_wap);
         }
-        g_282 = 0;
+        g_busy = 0;
         break;
 
     case WM_CLOSE:
-        g_288 = 1;
-        g_280 = 1;
-        if (g_2a2)
-            KillTimer(g_13c6, g_16dc);
-        if (g_2a0)
+        g_suspended = 1;
+        g_quitting = 1;
+        if (g_winTimerOn)
+            KillTimer(g_mainWnd, g_timerId);
+        if (g_dllTimerOn)
             TIMER_DONE();
-        sub_1_af24(g_29b2);
-        sub_2_a77a(g_29b2);
-        ReleaseDC(g_13c6, g_165a);
-        g_29b2 = NULL;
-        sub_2_82f0();
-        sub_1_bda0();
-        sprintf(g_13cc, "%i", g_28a);
-        WritePrivateProfileString("Speed", "SkipFrames", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_2a6);
-        WritePrivateProfileString("Speed", "Timer", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_d4c);
-        WritePrivateProfileString("Sound", "SoundOn", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_3e);
-        WritePrivateProfileString("Sound", "Music", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_d4e);
-        WritePrivateProfileString("Sound", "UseWaveMix", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_28e);
-        WritePrivateProfileString("Display", "FancyWipes", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_294);
-        WritePrivateProfileString("Display", "EnergyBar", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_292);
-        WritePrivateProfileString("Display", "RemapPal", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_2b6);
-        WritePrivateProfileString("Use", "NumRuns", g_13cc, g_1900);
-        sprintf(g_13cc, "%i", g_2b8);
-        WritePrivateProfileString("Use", "NewNumRuns", g_13cc, g_1900);
-        WritePrivateProfileString(NULL, NULL, NULL, g_1900);   /* flush */
-        DestroyWindow(g_13c6);
+        WAP_RestorePal(g_wap);
+        WAP_Done(g_wap);
+        ReleaseDC(g_mainWnd, g_wndDC);
+        g_wap = NULL;
+        Sound_Done();
+        Music_Done();
+        sprintf(g_iniBuf, "%i", g_skipFrames);
+        WritePrivateProfileString("Speed", "SkipFrames", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_timerMs);
+        WritePrivateProfileString("Speed", "Timer", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_soundOn);
+        WritePrivateProfileString("Sound", "SoundOn", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_musicOn);
+        WritePrivateProfileString("Sound", "Music", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_useWaveMix);
+        WritePrivateProfileString("Sound", "UseWaveMix", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_fancyWipes);
+        WritePrivateProfileString("Display", "FancyWipes", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_energyBar);
+        WritePrivateProfileString("Display", "EnergyBar", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_remapPal);
+        WritePrivateProfileString("Display", "RemapPal", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_numRuns);
+        WritePrivateProfileString("Use", "NumRuns", g_iniBuf, g_iniPath);
+        sprintf(g_iniBuf, "%i", g_newNumRuns);
+        WritePrivateProfileString("Use", "NewNumRuns", g_iniBuf, g_iniPath);
+        WritePrivateProfileString(NULL, NULL, NULL, g_iniPath);   /* flush */
+        DestroyWindow(g_mainWnd);
         break;
 
     case WM_QUERYOPEN:
-        g_288 = 0;
-        sub_2_871c(1);
-        sub_1_bf0a();
-        g_2d6 = 0;
-        g_282 = 1;
+        g_suspended = 0;
+        Sound_Activate(1);
+        Music_Resume();
+        g_stillFrames = 0;
+        g_busy = 1;
         return DefWindowProc(hwnd, msg, wParam, lParam);
 
     case WM_KEYDOWN:
@@ -277,209 +277,209 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_COMMAND:
         switch (wParam) {
         case IDM_ABOUTMUSIC:
-            if (g_2ae > 6)
+            if (g_aboutEggCount > 6)
                 goto monolith;
-            g_288 = 1;
-            sub_2_871c(0);
-            if (g_306++ > 0)
-                sub_2_8658(23);
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "ABOUTMUSIC", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            Sound_Activate(0);
+            if (g_aboutMusicCount++ > 0)
+                Sound_PlayAlways(23);
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "ABOUTMUSIC", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
             sndPlaySound(NULL, 0);
-            sub_2_871c(1);
-            g_2ae++;
-            g_288 = 0;
+            Sound_Activate(1);
+            g_aboutEggCount++;
+            g_suspended = 0;
             break;
 
         case IDM_MIXEFFECTS:
-            if (!g_298)
+            if (!g_soundDevice)
                 break;
-            sub_2_8772(g_d4e == 0);
-            CheckMenuItem(GetMenu(hwnd), IDM_MIXEFFECTS, g_d4e ? MF_CHECKED : MF_UNCHECKED);
+            Sound_SetWaveMix(g_useWaveMix == 0);
+            CheckMenuItem(GetMenu(hwnd), IDM_MIXEFFECTS, g_useWaveMix ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_QUICKREF:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgQuickRef, g_2b7c);
-            DialogBox(g_2b7c, "QUICKREF", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgQuickRef, g_instance);
+            DialogBox(g_instance, "QUICKREF", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_END:
-            if (g_2e8)
+            if (g_noGame)
                 break;
-            g_284 = 1;
-            ok = MessageBox(g_13c6, "End current game, are you sure?", "End Game",
+            g_paused = 1;
+            ok = MessageBox(g_mainWnd, "End current game, are you sure?", "End Game",
                             MB_YESNO | MB_ICONQUESTION) == IDYES;
             if (!ok) {
-                g_284 = 0;
+                g_paused = 0;
                 break;
             }
-            g_284 = 0;
-            g_29b6->fa2 = sub_2_7572;       /* the player's next behaviour: game over */
+            g_paused = 0;
+            g_player->proc = PlayerDieProc;       /* the player's next behaviour: game over */
             SendMessage(hwnd, WM_COMMAND, IDM_GAMESTOPPED, 0);
             break;
 
         case IDM_NEW:
-            g_284 = 1;
-            if (!g_2e8) {
-                ok = MessageBox(g_13c6, "End current game, are you sure?", "New Game",
+            g_paused = 1;
+            if (!g_noGame) {
+                ok = MessageBox(g_mainWnd, "End current game, are you sure?", "New Game",
                                 MB_YESNO | MB_ICONQUESTION) == IDYES;
                 if (!ok) {
-                    g_284 = 0;
+                    g_paused = 0;
                     break;
                 }
             }
-            sub_1_be46();
-            g_284 = 0;
-            sub_2_8426();
-            sub_2_852a(1);
-            WAP_DelSprites(g_29b2, 99);
-            WAP_DelSprites(g_29b2, 7);
-            sub_1_aeb0(g_29b2);
-            if (!WAP_LoadRooms(g_29b2, "micro1.rmp"))
+            Music_Stop();
+            g_paused = 0;
+            Sound_FreeFiles();
+            Sound_Play(1);
+            WAP_DelSprites(g_wap, 99);
+            WAP_DelSprites(g_wap, 7);
+            WAP_RealizePal(g_wap);
+            if (!WAP_LoadRooms(g_wap, "micro1.rmp"))
                 MessageBox(NULL, "WAP_LoadRooms() failed...", "MicroMan", MB_ICONASTERISK);
-            sub_2_8700();
-            WAP_SetRoom(g_29b2, 1);
-            sub_2_8700();
-            WAP_SpawnRoomObjects(g_29b2);
-            if (WAP_AddSprite(g_29b2, sub_2_6bc4, 4, 1) == NULL)
+            Sound_Pump();
+            WAP_SetRoom(g_wap, 1);
+            Sound_Pump();
+            WAP_SpawnRoomObjects(g_wap);
+            if (WAP_AddSprite(g_wap, PlayerProc, 4, 1) == NULL)
                 MessageBox(NULL, "WAP_AddSprite(Player) failed...", "MicroMan", MB_ICONASTERISK);
-            WAP_AddSprite(g_29b2, sub_2_5f54, 1, 7);
-            if (g_28e)
-                sub_1_11a6(g_29b2, 99);
-            sub_2_8700();
+            WAP_AddSprite(g_wap, EnergyBarProc, 1, 7);
+            if (g_fancyWipes)
+                WAP_SetWipe(g_wap, 99);
+            Sound_Pump();
             SendMessage(hwnd, WM_COMMAND, IDM_GAMESTARTED, 0);
-            sub_2_8700();
-            g_2e0 = 1;
-            g_2e4 = 0;
-            g_2e6 = 0;
-            g_2e8 = 0;
-            g_29a = 2;
-            g_282 = 0;
+            Sound_Pump();
+            g_inGame = 1;
+            g_demoRunning = 0;
+            g_titleShowing = 0;
+            g_noGame = 0;
+            g_titleMusicCount = 2;
+            g_busy = 0;
             break;
 
         case IDM_EXIT:
-            g_288 = 1;
-            ok = MessageBox(g_13c6, "Exit MicroMan, are you sure?", "Exit",
+            g_suspended = 1;
+            ok = MessageBox(g_mainWnd, "Exit MicroMan, are you sure?", "Exit",
                             MB_YESNO | MB_ICONQUESTION) == IDYES;
             if (!ok) {
-                g_288 = 0;
+                g_suspended = 0;
                 break;
             }
-            g_288 = 0;
-            g_280 = 1;
-            PostMessage(g_13c6, WM_CLOSE, 0, 0);
+            g_suspended = 0;
+            g_quitting = 1;
+            PostMessage(g_mainWnd, WM_CLOSE, 0, 0);
             break;
 
         case IDM_ABOUTWAP:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "ABOUTWAP", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "ABOUTWAP", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_DBG_SLOWER:
-            if (g_2d8 < 500)
-                g_2d8++;
+            if (g_debugDelay < 500)
+                g_debugDelay++;
             PostMessage(hwnd, WM_COMMAND, IDM_NOTHING, 0);
             break;
 
         case IDM_DBG_FASTER:
-            if (g_2d8 > 1)
-                g_2d8--;
+            if (g_debugDelay > 1)
+                g_debugDelay--;
             PostMessage(hwnd, WM_COMMAND, IDM_NOTHING, 0);
             break;
 
         case IDM_DBG_NORMAL:
-            g_2d8 = 1;
+            g_debugDelay = 1;
             PostMessage(hwnd, WM_COMMAND, IDM_NOTHING, 0);
             break;
 
         case IDM_DBG_FASTEST:
-            g_2d8 = 0;
+            g_debugDelay = 0;
             g_2da = 1;
             g_2b2 = g_2b4;
             break;
 
         case IDM_PAUSE:
-            if (g_2e8)
+            if (g_noGame)
                 break;
-            g_2d6 = 0;
-            g_284 ^= 1;
-            CheckMenuItem(GetMenu(hwnd), IDM_PAUSE, g_284 ? MF_CHECKED : MF_UNCHECKED);
+            g_stillFrames = 0;
+            g_paused ^= 1;
+            CheckMenuItem(GetMenu(hwnd), IDM_PAUSE, g_paused ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_SKIPFRAMES:
-            g_28a ^= 1;
-            CheckMenuItem(GetMenu(hwnd), IDM_SKIPFRAMES, g_28a ? MF_CHECKED : MF_UNCHECKED);
+            g_skipFrames ^= 1;
+            CheckMenuItem(GetMenu(hwnd), IDM_SKIPFRAMES, g_skipFrames ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_SOUNDS:
-            if (!g_298)
+            if (!g_soundDevice)
                 break;
-            g_d4c ^= 1;
-            CheckMenuItem(GetMenu(hwnd), IDM_SOUNDS, g_d4c ? MF_CHECKED : MF_UNCHECKED);
+            g_soundOn ^= 1;
+            CheckMenuItem(GetMenu(hwnd), IDM_SOUNDS, g_soundOn ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_RESTART:
-            if (g_2e8)
+            if (g_noGame)
                 break;
-            g_284 = 1;
-            ok = MessageBox(g_13c6, "Restart MicroMan, are you sure?", "Restart MicroMan",
+            g_paused = 1;
+            ok = MessageBox(g_mainWnd, "Restart MicroMan, are you sure?", "Restart MicroMan",
                             MB_YESNO | MB_ICONQUESTION) == IDYES;
             if (!ok) {
-                g_284 = 0;
+                g_paused = 0;
                 break;
             }
-            sub_1_be46();
-            g_2e0 = 0;
-            g_2e4 = 0;
-            g_2e6 = 1;
-            g_2e8 = 1;
-            g_186a = -1;                    /* the next tick restarts the title */
-            g_284 = 0;
-            g_282 = 0;
-            g_2de = 0;
+            Music_Stop();
+            g_inGame = 0;
+            g_demoRunning = 0;
+            g_titleShowing = 1;
+            g_noGame = 1;
+            g_titleStage = -1;                    /* the next tick restarts the title */
+            g_paused = 0;
+            g_busy = 0;
+            g_vehiclePasses = 0;
             break;
 
         case IDM_REFRESH:
-            g_284 = 1;
+            g_paused = 1;
             InvalidateRect(hwnd, NULL, TRUE);
             SendMessage(hwnd, WM_PAINT, 0, 0);
-            g_2d6 = 0;
-            g_284 = 0;
+            g_stillFrames = 0;
+            g_paused = 0;
             break;
 
         case IDM_FANCYWIPES:
-            g_28e ^= 1;
-            CheckMenuItem(GetMenu(hwnd), IDM_FANCYWIPES, g_28e ? MF_CHECKED : MF_UNCHECKED);
+            g_fancyWipes ^= 1;
+            CheckMenuItem(GetMenu(hwnd), IDM_FANCYWIPES, g_fancyWipes ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_ABOUTMICROMAN:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "ABOUTMICROMAN", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "ABOUTMICROMAN", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_ABOUTPROGRAMMER:
-            if (g_2ae > 6)
+            if (g_aboutEggCount > 6)
                 goto monolith;
-            g_288 = 1;
-            sub_2_871c(0);
-            if (g_304++ > 0)
-                sub_2_8658(17);
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "ABOUTPROGRAMMER", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            Sound_Activate(0);
+            if (g_aboutProgCount++ > 0)
+                Sound_PlayAlways(17);
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "ABOUTPROGRAMMER", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            sub_2_871c(1);                  /* no sndPlaySound(NULL) here, unlike About Music */
-            g_2ae++;
-            g_288 = 0;
+            Sound_Activate(1);                  /* no sndPlaySound(NULL) here, unlike About Music */
+            g_aboutEggCount++;
+            g_suspended = 0;
             break;
 
         monolith:
@@ -487,49 +487,49 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             SendMessage(hwnd, WM_COMMAND, IDM_MONOLITH, 0);
             break;
 
-        /* the cheat keys: only with the cheat mode on (g_290) and in a game */
+        /* the cheat keys: only with the cheat mode on (g_cheatMode) and in a game */
         case IDM_CHEAT1:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_2ea = 1;
-            g_2ec = 950;
-            sub_2_852a(5);
+            g_powerUp = 1;
+            g_powerUpFrames = 950;
+            Sound_Play(5);
             break;
 
         case IDM_CHEAT3:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_2ea = 3;
-            g_2ec = 950;
-            sub_2_852a(7);
+            g_powerUp = 3;
+            g_powerUpFrames = 950;
+            Sound_Play(7);
             break;
 
         case IDM_CHEAT4:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_2ec = 950;
-            g_2ea = 4;
-            sub_2_852a(8);
+            g_powerUpFrames = 950;
+            g_powerUp = 4;
+            Sound_Play(8);
             break;
 
         case IDM_CHEAT5:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_2ea = 5;
-            g_2ec = 950;
-            g_29b6->f1c |= 0x10;
-            g_29b6->f1e |= 0x80;
-            g_29a6 = g_2ec;
-            sub_2_852a(9);
+            g_powerUp = 5;
+            g_powerUpFrames = 950;
+            g_player->flags |= 0x10;
+            g_player->draw_flags |= 0x80;
+            g_invulnFrames = g_powerUpFrames;
+            Sound_Play(9);
             break;
 
         case IDM_CHEAT2:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_2ec = 950;
-            g_2ea = 2;
-            g_29ba = 0x26;
-            sub_2_852a(6);
+            g_powerUpFrames = 950;
+            g_powerUp = 2;
+            g_jumpLength = 0x26;
+            Sound_Play(6);
             break;
 
         case IDM_GAMESTARTED:
@@ -541,8 +541,8 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             EnableMenuItem(GetMenu(hwnd), IDM_END, MF_ENABLED);
             EnableMenuItem(GetMenu(hwnd), IDM_RESTART, MF_ENABLED);
             PostMessage(hwnd, WM_COMMAND, IDM_NOTHING, 0);
-            g_2d6 = 0;
-            sub_1_bdbe("micro1.m02");       /* the game music */
+            g_stillFrames = 0;
+            Music_Play("micro1.m02");       /* the game music */
             break;
 
         case IDM_GAMESTOPPED:
@@ -554,148 +554,148 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             EnableMenuItem(GetMenu(hwnd), IDM_END, MF_GRAYED);
             EnableMenuItem(GetMenu(hwnd), IDM_RESTART, MF_GRAYED);
             PostMessage(hwnd, WM_COMMAND, IDM_NOTHING, 0);
-            g_2d6 = 0;
-            if (!g_2e6)
-                sub_1_be46();
+            g_stillFrames = 0;
+            if (!g_titleShowing)
+                Music_Stop();
             break;
 
         case IDM_ENERGYBAR:
-            g_294 ^= 1;
-            CheckMenuItem(GetMenu(hwnd), IDM_ENERGYBAR, g_294 ? MF_CHECKED : MF_UNCHECKED);
+            g_energyBar ^= 1;
+            CheckMenuItem(GetMenu(hwnd), IDM_ENERGYBAR, g_energyBar ? MF_CHECKED : MF_UNCHECKED);
             break;
 
         case IDM_ENGINE:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "SOURCECODE", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "SOURCECODE", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_REGISTER:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "REGISTRATION", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "REGISTRATION", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_GAMEEND:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "GAMEEND", hwnd, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "GAMEEND", hwnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "REGISTRATION", g_13c6, (DLGPROC)proc);
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "REGISTRATION", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_29a = 2;
-            g_288 = 0;
+            g_titleMusicCount = 2;
+            g_suspended = 0;
             break;
 
         case IDM_STORY:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "STORY", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "STORY", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
             sndPlaySound(NULL, 0);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_CHEAT6:
-            if (!g_290 || g_2e8)
+            if (!g_cheatMode || g_noGame)
                 break;
-            g_29b6->f50 = 10;
-            sub_2_852a(13);
+            g_player->energy = 10;
+            Sound_Play(13);
             break;
 
         case IDM_MUSIC:
             /* Ctrl+M is also Enter: Enter itself does not toggle the music */
             if ((uint16_t)GetAsyncKeyState(VK_RETURN) & 0x8001)
                 break;
-            g_3e ^= 1;
-            if (g_3e) {
+            g_musicOn ^= 1;
+            if (g_musicOn) {
                 CheckMenuItem(GetMenu(hwnd), IDM_MUSIC, MF_CHECKED);
-                if (!g_2e8)
-                    sub_1_bdbe("micro1.m02");
+                if (!g_noGame)
+                    Music_Play("micro1.m02");
             } else {
                 CheckMenuItem(GetMenu(hwnd), IDM_MUSIC, MF_UNCHECKED);
-                sub_1_be46();
+                Music_Stop();
             }
             break;
 
         case IDM_SETSPEED:
-            if (!g_2a8)
+            if (!g_dllTimerOk)
                 break;
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgSetAniSpeed, g_2b7c);
-            DialogBox(g_2b7c, "SETANISPEED", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgSetAniSpeed, g_instance);
+            DialogBox(g_instance, "SETANISPEED", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_SAVEPICKUP:
-            if (!g_2e0)
+            if (!g_inGame)
                 break;
-            g_288 = 1;
-            slot = sub_1_ba16(hwnd, g_2b7c);            /* pick a slot */
-            if (slot > 0 && sub_1_bc38(slot))
-                sub_1_b9d2("micro1.gsf");
-            g_288 = 0;
+            g_suspended = 1;
+            slot = Save_AskSaveSlot(hwnd, g_instance);            /* pick a slot */
+            if (slot > 0 && Save_StoreSlot(slot))
+                Save_WriteFile("micro1.gsf");
+            g_suspended = 0;
             break;
 
         case IDM_RESTORE:
-            g_288 = 1;
-            slot = sub_1_ba58(hwnd, g_2b7c);            /* pick a slot */
+            g_suspended = 1;
+            slot = Save_AskRestoreSlot(hwnd, g_instance);            /* pick a slot */
             if (slot > 0) {
-                if (g_2e8) {                /* from the title: start a game first */
-                    WAP_DelSprites(g_29b2, 99);
-                    WAP_DelSprites(g_29b2, 7);
-                    sub_1_aeb0(g_29b2);
-                    WAP_LoadRooms(g_29b2, "micro1.rmp");
-                    g_29b6 = WAP_AddSprite(g_29b2, sub_2_6bc4, 4, 1);
-                    if (g_29b6 == NULL)
+                if (g_noGame) {                /* from the title: start a game first */
+                    WAP_DelSprites(g_wap, 99);
+                    WAP_DelSprites(g_wap, 7);
+                    WAP_RealizePal(g_wap);
+                    WAP_LoadRooms(g_wap, "micro1.rmp");
+                    g_player = WAP_AddSprite(g_wap, PlayerProc, 4, 1);
+                    if (g_player == NULL)
                         MessageBox(NULL, "WAP_AddSprite(Player) failed...", "MicroMan",
                                    MB_ICONASTERISK);
-                    WAP_AddSprite(g_29b2, sub_2_5f54, 1, 7);
-                    sub_2_6bc4(g_29b6);
+                    WAP_AddSprite(g_wap, EnergyBarProc, 1, 7);
+                    PlayerProc(g_player);
                     SendMessage(hwnd, WM_COMMAND, IDM_GAMESTARTED, 0);
-                    g_2e0 = 1;
-                    g_2e4 = 0;
-                    g_2e6 = 0;
-                    g_2e8 = 0;
-                    g_282 = 0;
+                    g_inGame = 1;
+                    g_demoRunning = 0;
+                    g_titleShowing = 0;
+                    g_noGame = 0;
+                    g_busy = 0;
                 } else {
-                    WAP_LoadRooms(g_29b2, "micro1.rmp");
+                    WAP_LoadRooms(g_wap, "micro1.rmp");
                 }
-                sub_1_bc9e(slot);
+                Save_LoadSlot(slot);
             }
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_SAVE:
-            MessageBox(g_13c6, "To save your game, MicroMan needs to pickup a 'save-game-disk' icon.",
+            MessageBox(g_mainWnd, "To save your game, MicroMan needs to pickup a 'save-game-disk' icon.",
                        "Save Game", MB_OK);
             break;
 
         case IDM_NEWFEATURES:
-            g_288 = 1;
-            proc = MakeProcInstance((FARPROC)DlgAbout, g_2b7c);
-            DialogBox(g_2b7c, "NEWFEATURES", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
+            DialogBox(g_instance, "NEWFEATURES", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
-            g_288 = 0;
+            g_suspended = 0;
             break;
 
         case IDM_MONOLITH:
-            g_288 = 1;
-            sub_2_871c(0);
-            proc = MakeProcInstance((FARPROC)DlgAboutMonolith, g_2b7c);
-            DialogBox(g_2b7c, "ABOUTMONOLITH", g_13c6, (DLGPROC)proc);
+            g_suspended = 1;
+            Sound_Activate(0);
+            proc = MakeProcInstance((FARPROC)DlgAboutMonolith, g_instance);
+            DialogBox(g_instance, "ABOUTMONOLITH", g_mainWnd, (DLGPROC)proc);
             FreeProcInstance(proc);
             sndPlaySound(NULL, 0);
-            sub_2_871c(1);
-            if (g_2ae++ > 20)
-                g_2ae = 0;
-            g_288 = 0;
+            Sound_Activate(1);
+            if (g_aboutEggCount++ > 20)
+                g_aboutEggCount = 0;
+            g_suspended = 0;
             break;
         }
         /* every command, handled or not, then goes to DefWindowProc */
@@ -703,161 +703,161 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     case WM_SYSCOMMAND:
         if (wParam == SC_MINIMIZE) {
-            g_288 = 1;                      /* stays set until the window is restored */
-            sub_2_871c(0);
-            sub_1_bee0();
+            g_suspended = 1;                      /* stays set until the window is restored */
+            Sound_Activate(0);
+            Music_Pause();
         } else if (wParam == SC_MAXIMIZE) {
             SetFocus(hwnd);
         }
         return DefWindowProc(hwnd, msg, wParam, lParam);
 
     case WM_TIMER:
-        sub_2_8700();                       /* WaveMixPump */
-        if (g_29b2 == NULL || g_288 || g_286 || g_29e || g_282 || g_284)
+        Sound_Pump();                       /* WaveMixPump */
+        if (g_wap == NULL || g_suspended || g_menuOpen || g_inactive || g_busy || g_paused)
             break;
 
-        if (g_2e6) {
+        if (g_titleShowing) {
             /* the title: pages 2 and 1 in turn, then the demo */
-            if (g_186a == -1) {             /* (re)start the title */
+            if (g_titleStage == -1) {             /* (re)start the title */
                 GetAsyncKeyState(VK_SPACE);
-                WAP_DelSprites(g_29b2, 99);
-                WAP_DelSprites(g_29b2, 7);
-                g_2d6 = 0;
-                g_29b2->f4bba = 0;
+                WAP_DelSprites(g_wap, 99);
+                WAP_DelSprites(g_wap, 7);
+                g_stillFrames = 0;
+                g_wap->room = 0;
                 SendMessage(hwnd, WM_COMMAND, IDM_GAMESTOPPED, 0);
-                g_29ba = 7;
-                g_2ea = 0;
-                g_2e2 = 0;
-                g_186a = 1;
-                g_13c8 = 80;
-                if (g_2a6 < 55)
-                    g_13c8 = 100;
-                if (g_2a6 < 45)
-                    g_13c8 += 20;
-                if (g_2a6 < 35)
-                    g_13c8 += 20;
-                g_2b8c = 2;
-                WAP_LoadPage(g_29b2, "micro1.pg1", 2);
-                sub_1_b52e(g_29b2, 2);
-                sub_2_8426();
-                sub_1_0a48(g_29b2, 2, g_28e ? 99 : 0);
-                sub_2_8700();
-                WAP_LoadPage(g_29b2, "micro1.pg2", 1);
-                sub_1_b52e(g_29b2, 1);
-                if (g_29a == 2) {           /* the title music every third time */
-                    sub_1_bdbe("micro1.m01");
-                    g_29a = 0;
+                g_jumpLength = 7;
+                g_powerUp = 0;
+                g_musicPokesEnding = 0;
+                g_titleStage = 1;
+                g_titleCountdown = 80;
+                if (g_timerMs < 55)
+                    g_titleCountdown = 100;
+                if (g_timerMs < 45)
+                    g_titleCountdown += 20;
+                if (g_timerMs < 35)
+                    g_titleCountdown += 20;
+                g_titlePage = 2;
+                WAP_LoadPage(g_wap, "micro1.pg1", 2);
+                WAP_RemapPage(g_wap, 2);
+                Sound_FreeFiles();
+                WAP_WipePage(g_wap, 2, g_fancyWipes ? 99 : 0);
+                Sound_Pump();
+                WAP_LoadPage(g_wap, "micro1.pg2", 1);
+                WAP_RemapPage(g_wap, 1);
+                if (g_titleMusicCount == 2) {           /* the title music every third time */
+                    Music_Play("micro1.m01");
+                    g_titleMusicCount = 0;
                 } else {
-                    g_29a++;
+                    g_titleMusicCount++;
                 }
-                sub_2_8476("micro1.wav");
+                Sound_PlayFile("micro1.wav");
             }
-            if (--g_13c8 > 0)
+            if (--g_titleCountdown > 0)
                 break;
-            if (++g_186a > 3) {
+            if (++g_titleStage > 3) {
                 /* the demo (the ending room with its creatures) */
-                g_2e4 = 1;
-                g_2e6 = 0;
-                g_29b2->f4bba = 0;
-                WAP_DelSprites(g_29b2, 99);
-                WAP_DelSprites(g_29b2, 7);
-                sub_1_aeb0(g_29b2);
-                WAP_SetRoom(g_29b2, 75);
-                WAP_AddSprite(g_29b2, sub_2_7722, 4, 1);
-                WAP_AddSprite(g_29b2, sub_2_2d7a, 4, 3);
-                WAP_AddSprite(g_29b2, sub_2_6866, 4, 3);
-                if (g_28e)
-                    sub_1_11a6(g_29b2, 99);
-                sub_1_0602(g_29b2);
-                g_29a8 = 624;
-                g_2de = 0;
+                g_demoRunning = 1;
+                g_titleShowing = 0;
+                g_wap->room = 0;
+                WAP_DelSprites(g_wap, 99);
+                WAP_DelSprites(g_wap, 7);
+                WAP_RealizePal(g_wap);
+                WAP_SetRoom(g_wap, 75);
+                WAP_AddSprite(g_wap, DemoPlayerProc, 4, 1);
+                WAP_AddSprite(g_wap, VehicleProc, 4, 3);
+                WAP_AddSprite(g_wap, DemoDecorProc, 4, 3);
+                if (g_fancyWipes)
+                    WAP_SetWipe(g_wap, 99);
+                WAP_ShowFrame(g_wap);
+                g_demoCountdown = 624;
+                g_vehiclePasses = 0;
                 break;
             }
-            g_2b8c = (g_2b8c == 1) ? 2 : 1;
-            sub_1_0a48(g_29b2, g_2b8c, g_28e ? 99 : 0);
-            g_13c8 = 60;
-            if (g_2a6 < 55)
-                g_13c8 = 80;
-            if (g_2a6 < 45)
-                g_13c8 += 20;
-            if (g_2a6 < 35)
-                g_13c8 += 20;
-            if (g_2b8c == 1)
-                g_13c8 += 100;
+            g_titlePage = (g_titlePage == 1) ? 2 : 1;
+            WAP_WipePage(g_wap, g_titlePage, g_fancyWipes ? 99 : 0);
+            g_titleCountdown = 60;
+            if (g_timerMs < 55)
+                g_titleCountdown = 80;
+            if (g_timerMs < 45)
+                g_titleCountdown += 20;
+            if (g_timerMs < 35)
+                g_titleCountdown += 20;
+            if (g_titlePage == 1)
+                g_titleCountdown += 100;
             break;
         }
 
-        if (g_2e4) {
-            /* the demo: runs until something sets g_2de, then back to the title */
-            if (g_282)
+        if (g_demoRunning) {
+            /* the demo: runs until something sets g_vehiclePasses, then back to the title */
+            if (g_busy)
                 break;
-            g_282 = 1;
-            g_29a8--;
-            if (g_2de >= 1) {
-                g_29b2->f4bba = 0;
-                g_2e4 = 0;
-                g_2e2 = 0;
-                g_2e6 = 1;
-                g_186a = -1;
-                g_282 = 0;
+            g_busy = 1;
+            g_demoCountdown--;
+            if (g_vehiclePasses >= 1) {
+                g_wap->room = 0;
+                g_demoRunning = 0;
+                g_musicPokesEnding = 0;
+                g_titleShowing = 1;
+                g_titleStage = -1;
+                g_busy = 0;
                 break;
             }
         } else {
             /* play: read the keys. Bit 0 (pressed since the last call) is dropped from the arrows;
              * jump, fire and Z must be let go before they work again */
-            g_282 = 1;
-            g_2c2 = (uint16_t)GetAsyncKeyState(VK_LEFT) & 0xfffe;
-            g_2c4 = (uint16_t)GetAsyncKeyState(VK_RIGHT) & 0xfffe;
-            g_2c6 = (uint16_t)GetAsyncKeyState(VK_UP) & 0xfffe;
-            g_2c8 = (uint16_t)GetAsyncKeyState(VK_DOWN) & 0xfffe;
-            g_2ca = (uint16_t)GetAsyncKeyState(VK_SPACE) & 0x8000;
-            if (g_2d0 && !g_2ca)
-                g_2d0 = 0;
-            if (g_2d0 && g_2ca)
-                g_2ca = 0;
-            g_2cc = (uint16_t)GetAsyncKeyState(VK_INSERT);
-            if (g_2d2 && !g_2cc)
-                g_2d2 = 0;
-            if (g_2d2 && g_2cc)
-                g_2cc = 0;
-            g_2ce = (uint16_t)GetAsyncKeyState('Z');
-            if (g_2d4 && !g_2ce)
-                g_2d4 = 0;
-            if (g_2d4 && g_2ce)
-                g_2ce = 0;
+            g_busy = 1;
+            g_keyLeft = (uint16_t)GetAsyncKeyState(VK_LEFT) & 0xfffe;
+            g_keyRight = (uint16_t)GetAsyncKeyState(VK_RIGHT) & 0xfffe;
+            g_keyUp = (uint16_t)GetAsyncKeyState(VK_UP) & 0xfffe;
+            g_keyDown = (uint16_t)GetAsyncKeyState(VK_DOWN) & 0xfffe;
+            g_keyJump = (uint16_t)GetAsyncKeyState(VK_SPACE) & 0x8000;
+            if (g_jumpLatch && !g_keyJump)
+                g_jumpLatch = 0;
+            if (g_jumpLatch && g_keyJump)
+                g_keyJump = 0;
+            g_keyFire = (uint16_t)GetAsyncKeyState(VK_INSERT);
+            if (g_fireLatch && !g_keyFire)
+                g_fireLatch = 0;
+            if (g_fireLatch && g_keyFire)
+                g_keyFire = 0;
+            g_keyFire2 = (uint16_t)GetAsyncKeyState('Z');
+            if (g_fireLatch2 && !g_keyFire2)
+                g_fireLatch2 = 0;
+            if (g_fireLatch2 && g_keyFire2)
+                g_keyFire2 = 0;
         }
         /* one frame: move the sprites, draw (every other frame with Skip Frames), the room */
-        WAP_MoveSprites(g_29b2);
-        sub_1_12b4(g_29b2);
-        if (!g_28a || (g_28c ^= 1) == 0) {
-            WAP_DrawSprites(g_29b2);
-            sub_1_0602(g_29b2);
+        WAP_MoveSprites(g_wap);
+        WAP_DrawPats(g_wap);
+        if (!g_skipFrames || (g_skipFrameToggle ^= 1) == 0) {
+            WAP_DrawSprites(g_wap);
+            WAP_ShowFrame(g_wap);
         }
-        WAP_CheckCollisions(g_29b2);
-        g_282 = 0;
+        WAP_CheckCollisions(g_wap);
+        g_busy = 0;
         break;
 
     case WM_MENUSELECT:
         if (LOWORD(lParam) == 0xffff && HIWORD(lParam) == 0)
-            g_286 = 0;                      /* the menu closed */
+            g_menuOpen = 0;                      /* the menu closed */
         else
-            g_286 = 1;
+            g_menuOpen = 1;
         break;
 
     case WM_PALETTECHANGED:
-        if (!g_280 && (HWND)(uintptr_t)wParam != hwnd)
-            sub_1_aeb0(g_29b2);
+        if (!g_quitting && (HWND)(uintptr_t)wParam != hwnd)
+            WAP_RealizePal(g_wap);
         break;
 
     case MM_MCINOTIFY:
         /* the music came to its end */
-        if (g_3e && wParam == MCI_NOTIFY_SUCCESSFUL) {
-            if (g_2e2 && g_2b92 != NULL)
-                g_2b92->f2a = 10;
-            else if (g_2e4)
-                g_29a8 = 10;
-            else if (g_2e0)
-                sub_1_be64();               /* play it again */
+        if (g_musicOn && wParam == MCI_NOTIFY_SUCCESSFUL) {
+            if (g_musicPokesEnding && g_endingSprite != NULL)
+                g_endingSprite->f2a = 10;
+            else if (g_demoRunning)
+                g_demoCountdown = 10;
+            else if (g_inGame)
+                Music_Replay();               /* play it again */
         }
         break;
 
@@ -917,7 +917,7 @@ BOOL DlgAboutMonolith(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
             strcpy(text, "The most creative group of people of our time...");
             break;
         }
-        sub_1_be46();
+        Music_Stop();
         mciSendString("open MICRO1.M04 type sequencer alias midi", NULL, 0, NULL);
         mciSendString("play midi from 0", NULL, 0, NULL);
         SetDlgItemText(hDlg, IDC_MONOLITHTEXT, text);
@@ -928,10 +928,10 @@ BOOL DlgAboutMonolith(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
             break;
         /* fall through */
     case WM_LBUTTONDOWN:
-        sub_1_be46();
+        Music_Stop();
         /* Music off and on again: the game's music back (the "midi" alias is never closed) */
-        SendMessage(g_13c6, WM_COMMAND, IDM_MUSIC, 0);
-        SendMessage(g_13c6, WM_COMMAND, IDM_MUSIC, 0);
+        SendMessage(g_mainWnd, WM_COMMAND, IDM_MUSIC, 0);
+        SendMessage(g_mainWnd, WM_COMMAND, IDM_MUSIC, 0);
         EndDialog(hDlg, 0);
         return TRUE;
     }
@@ -955,7 +955,7 @@ BOOL DlgQuickRef(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
     return FALSE;
 }
 
-/* 2:541c: DLGSETANISPEED, the timer's rate in ms (g_2a6) */
+/* 2:541c: DLGSETANISPEED, the timer's rate in ms (g_timerMs) */
 BOOL DlgSetAniSpeed(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     UINT speed;
@@ -964,7 +964,7 @@ BOOL DlgSetAniSpeed(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
     (void)lParam;
     switch (msg) {
     case WM_INITDIALOG:
-        speed = g_2a6;
+        speed = g_timerMs;
         CheckDlgButton(hDlg, IDC_FASTEST, speed == 25);
         CheckDlgButton(hDlg, IDC_FASTER, speed == 35);
         CheckDlgButton(hDlg, IDC_FAST, speed == 45);
@@ -993,27 +993,27 @@ BOOL DlgSetAniSpeed(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
                 speed = 85;
             /* as in WM_CREATE: MICRO1.DLL's timer for any rate but 55 ms, else SetTimer */
             ok = FALSE;
-            if (g_2a8 && speed != 55) {
-                if (g_2a2) {
-                    KillTimer(g_13c6, g_16dc);
-                    g_2a2 = 0;
+            if (g_dllTimerOk && speed != 55) {
+                if (g_winTimerOn) {
+                    KillTimer(g_mainWnd, g_timerId);
+                    g_winTimerOn = 0;
                 }
-                if (g_2a0)
+                if (g_dllTimerOn)
                     TIMER_DONE();
-                ok = TIMER_INIT(speed, 3, g_13c6);
-                g_2a0 = 1;
+                ok = TIMER_INIT(speed, 3, g_mainWnd);
+                g_dllTimerOn = 1;
             }
             if (!ok) {
-                if (g_2a0) {
+                if (g_dllTimerOn) {
                     TIMER_DONE();
-                    g_2a0 = 0;
+                    g_dllTimerOn = 0;
                 }
-                if (!g_2a2) {
-                    g_16dc = SetTimer(g_13c6, 1, 55, NULL);
-                    g_2a2 = 1;
+                if (!g_winTimerOn) {
+                    g_timerId = SetTimer(g_mainWnd, 1, 55, NULL);
+                    g_winTimerOn = 1;
                 }
             }
-            g_2a6 = speed;
+            g_timerMs = speed;
             EndDialog(hDlg, 0);
             return TRUE;
         }
@@ -1022,14 +1022,14 @@ BOOL DlgSetAniSpeed(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
             return TRUE;
         }
         if (wParam == IDC_DEFAULT) {
-            g_2a6 = 55;
-            if (g_2a0) {
+            g_timerMs = 55;
+            if (g_dllTimerOn) {
                 TIMER_DONE();
-                g_2a0 = 0;
+                g_dllTimerOn = 0;
             }
-            if (!g_2a2) {
-                g_16dc = SetTimer(g_13c6, 1, 55, NULL);
-                g_2a2 = 1;
+            if (!g_winTimerOn) {
+                g_timerId = SetTimer(g_mainWnd, 1, 55, NULL);
+                g_winTimerOn = 1;
             }
             EndDialog(hDlg, 0);
             return TRUE;

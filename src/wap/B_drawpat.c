@@ -1,4 +1,4 @@
-/* B_draw.c: WAP sprite drawing, 1:179A to 1:3D26 of MICRO1.EXE.
+/* B_drawpat.c: WAP pat drawing (clipped RLE8) and showing the pats, 1:179A to 1:3D26 of MICRO1.EXE.
  *
  * 1:179A draws one sprite into the work page (WAP+2F40) and records the rectangle it covered;
  * 1:3C74 sends the recorded rectangles to the screen.
@@ -79,10 +79,10 @@ static int skip_rest_of_row(const uint8_t **pp, uint8_t a, uint8_t b)
 static void row_start(WAP *w, WAPPAT *spr, int16_t row, int16_t firstx, int32_t *clipl,
                       int32_t *clipr, int32_t *x)
 {
-    int32_t base = (int32_t)w->f37ae[row];
+    int32_t base = (int32_t)w->row_offset[row];
 
-    *clipl = base + spr->f0e;
-    *clipr = base + spr->f12;
+    *clipl = base + spr->clip_left;
+    *clipr = base + spr->clip_right;
     *x = base + firstx;
 }
 
@@ -93,7 +93,7 @@ static void row_start(WAP *w, WAPPAT *spr, int16_t row, int16_t firstx, int32_t 
 static void draw_rows_ltr(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, int16_t step,
                           int16_t last, int16_t firstx)
 {
-    uint8_t *page = w->f2f40;
+    uint8_t *page = w->page1;
     int32_t clipl, clipr, x;
     uint8_t a, b, n, i, whole;
 
@@ -192,7 +192,7 @@ static void draw_rows_ltr(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, in
 static void draw_rows_rtl(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, int16_t step,
                           int16_t last, int16_t firstx)
 {
-    uint8_t *page = w->f2f40;
+    uint8_t *page = w->page1;
     int32_t clipl, clipr, x;
     uint8_t a, b, n, i, whole;
 
@@ -289,7 +289,7 @@ static void draw_rows_rtl(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, in
  * Unless spr->f0a bit 0 is set, the rectangle is then copied to the second page (WAP+2F44).
  * Returns 0 if the sprite is free, has no image or frame, or its frame is past four times the
  * image's frame count; 1 otherwise (spr->f18 is -1 when the sprite was wholly outside its clip). */
-int16_t sub_1_179a(WAP *w, WAPPAT *spr)
+int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
 {
     WAPIMAGE *img;
     const uint8_t *p;
@@ -298,35 +298,35 @@ int16_t sub_1_179a(WAP *w, WAPPAT *spr)
     int hflip, vflip;
     int32_t off, r, count;
 
-    if (spr->f00 == -1 || spr->f06 == 0 || spr->f08 == 0)
+    if (spr->index == -1 || spr->image == 0 || spr->frame == 0)
         return 0;
-    img = &w->images[spr->f06 - 1];
-    frame = spr->f08 - 1;
-    width = img->f04;
-    height = img->f06;
+    img = &w->images[spr->image - 1];
+    frame = spr->frame - 1;
+    width = img->width;
+    height = img->height;
     /* (f02, f04) is the sprite's centre */
-    left = spr->f02 - ((uint16_t)width >> 1) + 1;
-    top = spr->f04 - ((uint16_t)height >> 1) + 1;
+    left = spr->x - ((uint16_t)width >> 1) + 1;
+    top = spr->y - ((uint16_t)height >> 1) + 1;
 
-    if (spr->f0e == -1) {
+    if (spr->clip_left == -1) {
         /* no clip rectangle: the whole view */
-        spr->f0e = 0;
-        spr->f10 = 0;
-        spr->f12 = w->f261e - 1;
-        spr->f14 = w->f2620 - 1;
+        spr->clip_left = 0;
+        spr->clip_top = 0;
+        spr->clip_right = w->width - 1;
+        spr->clip_bottom = w->height - 1;
     }
     right = width + left - 1;
     bottom = height + top - 1;
-    if (spr->f12 < left || spr->f14 < top || right < spr->f0e || bottom < spr->f10) {
-        spr->f18 = -1;
+    if (spr->clip_right < left || spr->clip_bottom < top || right < spr->clip_left || bottom < spr->clip_top) {
+        spr->drawn_left = -1;
         return 1;
     }
 
     /* the flips: bit 2 upside down, bit 4 mirrored, bit 8 or both bits both. Frames past the
      * image's count pick a flip instead: the second set mirrored, the third upside down (both if
      * bit 4 is set), the fourth both */
-    flags = spr->f0c;
-    nframes = img->f02;
+    flags = spr->draw_flags;
+    nframes = img->frame_count;
     if (nframes <= frame) {
         frame -= nframes;
         if (frame < nframes) {
@@ -356,61 +356,61 @@ int16_t sub_1_179a(WAP *w, WAPPAT *spr)
         vflip = 0;
     }
 
-    p = img->f18 + img->f10[frame];
+    p = img->data + img->frame_offset[frame];
     if (!vflip) {
         /* the stored rows run bottom up: start at the bottom row, skipping those below the clip */
         row = bottom;
         last = top;
-        if (spr->f10 > last)
-            last = spr->f10;
-        while (spr->f14 < row) {
+        if (spr->clip_top > last)
+            last = spr->clip_top;
+        while (spr->clip_bottom < row) {
             row--;
             if (skip_row(&p) == IMAGE_END)
                 return 1;
         }
-        spr->f1a = last;
+        spr->drawn_top = last;
     } else {
         /* upside down: the first stored row is the top one */
         row = top;
         last = bottom;
-        if (spr->f14 < last)
-            last = spr->f14;
-        while (spr->f10 > row) {
+        if (spr->clip_bottom < last)
+            last = spr->clip_bottom;
+        while (spr->clip_top > row) {
             row++;
             if (skip_row(&p) == IMAGE_END)
                 return 1;
         }
-        spr->f1a = row;
+        spr->drawn_top = row;
     }
 
     /* the rectangle drawn, clipped */
-    spr->f18 = spr->f0e < left ? left : spr->f0e;
-    spr->f1c = spr->f12 > right ? right : spr->f12;
-    spr->f1e = spr->f14 > bottom ? bottom : spr->f14;
-    spr->f20 = spr->f1c - spr->f18 + 1;
-    spr->f22 = spr->f1e - spr->f1a + 1;
-    spr->f24 = (int32_t)w->f37ae[spr->f1a] + spr->f18;
-    spr->f16 = w->f2620 - spr->f22 - spr->f1a;
+    spr->drawn_left = spr->clip_left < left ? left : spr->clip_left;
+    spr->drawn_right = spr->clip_right > right ? right : spr->clip_right;
+    spr->drawn_bottom = spr->clip_bottom > bottom ? bottom : spr->clip_bottom;
+    spr->drawn_width = spr->drawn_right - spr->drawn_left + 1;
+    spr->drawn_height = spr->drawn_bottom - spr->drawn_top + 1;
+    spr->drawn_offset = (int32_t)w->row_offset[spr->drawn_top] + spr->drawn_left;
+    spr->dib_y = w->height - spr->drawn_height - spr->drawn_top;
 
     if (hflip)
         draw_rows_rtl(w, spr, p, row, vflip ? 1 : -1, last, right);
     else
         draw_rows_ltr(w, spr, p, row, vflip ? 1 : -1, last, left);
 
-    if (spr->f0a & 1)
+    if (spr->flags & 1)
         return 1;
     /* copy the rectangle to the second page, a row at a time, in whole longs: a long more than
      * the width divided by 4, so up to 4 bytes past its right edge */
-    off = spr->f24;
-    r = spr->f1a;
-    if ((uint32_t)r > (uint32_t)(int32_t)spr->f1e)
+    off = spr->drawn_offset;
+    r = spr->drawn_top;
+    if ((uint32_t)r > (uint32_t)(int32_t)spr->drawn_bottom)
         return 1;
-    count = (((uint16_t)spr->f20 >> 2) + 1) * 4;
+    count = (((uint16_t)spr->drawn_width >> 2) + 1) * 4;
     for (;;) {
-        memcpy(w->f2f44 + off, w->f2f40 + off, (size_t)count);
-        off -= w->f37ac;
+        memcpy(w->page2 + off, w->page1 + off, (size_t)count);
+        off -= w->stride;
         r++;
-        if ((uint32_t)(int32_t)spr->f1e < (uint32_t)r)
+        if ((uint32_t)(int32_t)spr->drawn_bottom < (uint32_t)r)
             return 1;
     }
 }
@@ -419,19 +419,19 @@ int16_t sub_1_179a(WAP *w, WAPPAT *spr)
  * Sends every rectangle in the list at WAP+4BB2 (WAP+4BAE of them) from the work page to the
  * screen, skipping free entries and those drawn nowhere, and empties the list. Returns how many
  * were sent. */
-int16_t sub_1_3c74(WAP *w)
+int16_t WAP_ShowPats(WAP *w)
 {
-    WAPPAT *d = w->f4bb2;
+    WAPPAT *d = w->pats;
     uint16_t i;
     int16_t sent = 0;
 
-    for (i = 0; i < w->f4bae; i++, d++) {
-        if (d->f00 == -1 || d->f18 == -1)
+    for (i = 0; i < w->pat_count; i++, d++) {
+        if (d->index == -1 || d->drawn_left == -1)
             continue;
-        SetDIBitsToDevice(w->f2f3e, d->f18 + w->f2616.left, d->f1a + w->f2616.top, d->f20, d->f22,
-                          d->f18, d->f16, 0, w->f2620, w->f2f40, &w->f2f48, DIB_PAL_COLORS);
+        SetDIBitsToDevice(w->hdc, d->drawn_left + w->view.left, d->drawn_top + w->view.top, d->drawn_width, d->drawn_height,
+                          d->drawn_left, d->dib_y, 0, w->height, w->page1, &w->page1_info, DIB_PAL_COLORS);
         sent++;
     }
-    w->f4bae = 0;
+    w->pat_count = 0;
     return sent;
 }

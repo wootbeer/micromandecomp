@@ -13,16 +13,16 @@
 
 /* The hit box of a sprite, as the original's (inlined) macro computed it: the box f_c2..f_c8 is
  * relative to the top left of the sprite's image, which is centred on (f04, f06). */
-#define SPR_LEFT0(s) ((int16_t)((s)->f04 - ((uint16_t)(s)->f10 >> 1) + 1))
-#define SPR_TOP0(s) ((int16_t)((s)->f06 - ((uint16_t)(s)->f12 >> 1) + 1))
+#define SPR_LEFT0(s) ((int16_t)((s)->x - ((uint16_t)(s)->width >> 1) + 1))
+#define SPR_TOP0(s) ((int16_t)((s)->y - ((uint16_t)(s)->height >> 1) + 1))
 
 /* the box's width, height and centre (16-bit arithmetic, signed halving as `/ 2`) */
 #define SPR_BOX(s, w, h, cx, cy)                                         \
     do {                                                                 \
-        int16_t l_ = (int16_t)(SPR_LEFT0(s) + (s)->fc2);                 \
-        int16_t r_ = (int16_t)(SPR_LEFT0(s) + (s)->fc6);                 \
-        int16_t t_ = (int16_t)(SPR_TOP0(s) + (s)->fc4);                  \
-        int16_t b_ = (int16_t)(SPR_TOP0(s) + (s)->fc8);                  \
+        int16_t l_ = (int16_t)(SPR_LEFT0(s) + (s)->box_left);                 \
+        int16_t r_ = (int16_t)(SPR_LEFT0(s) + (s)->box_right);                 \
+        int16_t t_ = (int16_t)(SPR_TOP0(s) + (s)->box_top);                  \
+        int16_t b_ = (int16_t)(SPR_TOP0(s) + (s)->box_bottom);                  \
         (w) = (int16_t)(r_ - l_ + 1);                                    \
         (h) = (int16_t)(b_ - t_ + 1);                                    \
         (cx) = (int16_t)((int16_t)(l_ + r_) / 2);                        \
@@ -36,22 +36,22 @@
 
 /* the point (x, y) inside the box of s */
 #define POINT_IN_SPR(s, x, y)                                                    \
-    ((int16_t)(SPR_LEFT0(s) + (s)->fc2) <= (x) && (int16_t)(SPR_LEFT0(s) + (s)->fc6) >= (x) && \
-     (int16_t)(SPR_TOP0(s) + (s)->fc4) <= (y) && (int16_t)(SPR_TOP0(s) + (s)->fc8) >= (y))
+    ((int16_t)(SPR_LEFT0(s) + (s)->box_left) <= (x) && (int16_t)(SPR_LEFT0(s) + (s)->box_right) >= (x) && \
+     (int16_t)(SPR_TOP0(s) + (s)->box_top) <= (y) && (int16_t)(SPR_TOP0(s) + (s)->box_bottom) >= (y))
 
 /* A sprite hurt by `damage`: its health (f50) goes down, f52/f54 is where it was hit, and its
  * behaviour (fa2) becomes its "hit" (faa) or "killed" (fb2) handler, or its default (fa6) if that is
  * none. f16 (the frame timer) restarts when a handler was set. */
 #define SPR_HURT(s, damage, hx, hy)                          \
     do {                                                     \
-        (s)->f50 -= (damage);                                \
-        (s)->f52 = (hx);                                     \
-        (s)->f54 = (hy);                                     \
-        (s)->fa2 = (s)->f50 > 0 ? (s)->faa : (s)->fb2;       \
-        if ((s)->fa2 == 0)                                   \
-            (s)->fa2 = (s)->fa6;                             \
+        (s)->energy -= (damage);                                \
+        (s)->hit_x = (hx);                                     \
+        (s)->hit_y = (hy);                                     \
+        (s)->proc = (s)->energy > 0 ? (s)->proc_hit : (s)->proc_killed;       \
+        if ((s)->proc == 0)                                   \
+            (s)->proc = (s)->proc_default;                             \
         else                                                 \
-            (s)->f16 = 0;                                    \
+            (s)->wait = 0;                                    \
     } while (0)
 
 /* 1:75AE
@@ -71,194 +71,194 @@ int16_t WAP_CheckCollisions(WAP *w)
     int16_t bw, bh, bcx, bcy;   /* the box of b */
 
     /* 1. class 1 against classes 0 and 2 */
-    a = w->f85f4;
-    for (i = 0; i < w->f85ce; i++, a++) {
-        if (a->f00 == -1)
+    a = w->class1_sprites;
+    for (i = 0; i < w->class1_size; i++, a++) {
+        if (a->id == -1)
             continue;
         SPR_BOX(a, aw, ah, acx, acy);
 
-        b = w->f85f0;
-        for (j = 0; j < w->f85cc; j++, b++) {
-            if (b->f00 == -1)
+        b = w->class2_sprites;
+        for (j = 0; j < w->class2_size; j++, b++) {
+            if (b->id == -1)
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
             if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
                 continue;
-            if (b->f1c & 0x0c) {
-                if (b->faa == 0)
+            if (b->flags & 0x0c) {
+                if (b->proc_hit == 0)
                     continue;
-                b->fa2 = b->faa;
-                b->f52 = (int16_t)((int16_t)(bcx + acx) / 2);
-                b->f54 = (int16_t)((int16_t)(bcy + acy) / 2);
-                b->f8e = a;
-                b->f16 = 0;
+                b->proc = b->proc_hit;
+                b->hit_x = (int16_t)((int16_t)(bcx + acx) / 2);
+                b->hit_y = (int16_t)((int16_t)(bcy + acy) / 2);
+                b->touched_by = a;
+                b->wait = 0;
             } else {
-                if (a->f1c & 0x10)
+                if (a->flags & 0x10)
                     continue;
-                if (b->f64 == 0)
+                if (b->damage == 0)
                     continue;
-                SPR_HURT(a, b->f64, (int16_t)((int16_t)(bcx + acx) / 2),
+                SPR_HURT(a, b->damage, (int16_t)((int16_t)(bcx + acx) / 2),
                          (int16_t)((int16_t)(bcy + acy) / 2));
             }
         }
 
-        b = w->f85f8;
-        for (j = 0; j < w->f85d0; j++, b++) {
-            if (b->f00 == -1)
+        b = w->class3_sprites;
+        for (j = 0; j < w->class3_size; j++, b++) {
+            if (b->id == -1)
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
             if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
                 continue;
-            if (b->f1c & 0x0c) {
-                if (b->faa == 0)
+            if (b->flags & 0x0c) {
+                if (b->proc_hit == 0)
                     continue;
                 /* unlike class 0, f8e is not set here */
-                b->fa2 = b->faa;
-                b->f52 = (int16_t)((int16_t)(bcx + acx) / 2);
-                b->f54 = (int16_t)((int16_t)(bcy + acy) / 2);
-                b->f16 = 0;
+                b->proc = b->proc_hit;
+                b->hit_x = (int16_t)((int16_t)(bcx + acx) / 2);
+                b->hit_y = (int16_t)((int16_t)(bcy + acy) / 2);
+                b->wait = 0;
             } else {
-                if (a->f1c & 0x10)
+                if (a->flags & 0x10)
                     continue;
-                if (b->f64 == 0)
+                if (b->damage == 0)
                     continue;
-                SPR_HURT(a, b->f64, (int16_t)((int16_t)(bcx + acx) / 2),
+                SPR_HURT(a, b->damage, (int16_t)((int16_t)(bcx + acx) / 2),
                          (int16_t)((int16_t)(bcy + acy) / 2));
             }
         }
     }
 
     /* 2. class 4 (its centre point) against class 1 */
-    a = w->f8600;
-    for (i = 0; i < w->f85d4; i++, a++) {
-        if (a->f00 == -1 || a->f64 == 0)
+    a = w->class5_sprites;
+    for (i = 0; i < w->class5_size; i++, a++) {
+        if (a->id == -1 || a->damage == 0)
             continue;
-        b = w->f85f4;
-        for (j = 0; j < w->f85ce; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class1_sprites;
+        for (j = 0; j < w->class1_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
-            if (!POINT_IN_SPR(b, a->f04, a->f06))
+            if (!POINT_IN_SPR(b, a->x, a->y))
                 continue;
-            SPR_HURT(b, a->f64, a->f04, a->f06);
-            a->f1c |= 1;
+            SPR_HURT(b, a->damage, a->x, a->y);
+            a->flags |= 1;
             break;
         }
     }
 
     /* 3. class 3 (its centre point) against classes 0 and 2 */
-    a = w->f85fc;
-    for (i = 0; i < w->f85d2; i++, a++) {
-        if (a->f00 == -1 || a->f64 == 0)
+    a = w->class4_sprites;
+    for (i = 0; i < w->class4_size; i++, a++) {
+        if (a->id == -1 || a->damage == 0)
             continue;
 
-        b = w->f85f0;
-        for (j = 0; j < w->f85cc; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class2_sprites;
+        for (j = 0; j < w->class2_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
-            if (!POINT_IN_SPR(b, a->f04, a->f06))
+            if (!POINT_IN_SPR(b, a->x, a->y))
                 continue;
-            b->f52 = a->f04;
-            b->f54 = a->f06;
-            if (b->f1c & 0x80) {
-                j = w->f85cc;           /* last pass */
-                if (a->fb2 != 0)
-                    a->fa2 = a->fb2;
+            b->hit_x = a->x;
+            b->hit_y = a->y;
+            if (b->flags & 0x80) {
+                j = w->class2_size;           /* last pass */
+                if (a->proc_killed != 0)
+                    a->proc = a->proc_killed;
                 else
-                    a->f1c |= 1;
+                    a->flags |= 1;
                 continue;
             }
-            b->f50 -= a->f64;
-            if (b->f50 > 0) {
-                b->fa2 = b->faa;
+            b->energy -= a->damage;
+            if (b->energy > 0) {
+                b->proc = b->proc_hit;
             } else {
-                b->fa2 = b->fb2;
+                b->proc = b->proc_killed;
                 if (a->f92 != 0)        /* the shot's owner scores b's points */
-                    a->f92->f4a += (uint32_t)(uint16_t)b->f4e;
+                    a->f92->score += (uint32_t)(uint16_t)b->points;
             }
-            if (b->fa2 == 0)
-                b->fa2 = b->fa6;
-            b->f16 = 0;
-            a->f1c |= 1;
-            j = w->f85cc;
+            if (b->proc == 0)
+                b->proc = b->proc_default;
+            b->wait = 0;
+            a->flags |= 1;
+            j = w->class2_size;
         }
 
-        b = w->f85f8;
-        for (j = 0; j < w->f85d0; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class3_sprites;
+        for (j = 0; j < w->class3_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
-            if (!POINT_IN_SPR(b, a->f04, a->f06))
+            if (!POINT_IN_SPR(b, a->x, a->y))
                 continue;
-            if (b->f1c & 0x80) {
+            if (b->flags & 0x80) {
                 /* bug kept: the count of class 0, not class 2, ends the loop, so with more class-2
                  * than class-0 sprites the bounced shot goes on to the next class-2 sprites */
-                j = w->f85cc;
-                if (a->fb2 != 0)
-                    a->fa2 = a->fb2;
+                j = w->class2_size;
+                if (a->proc_killed != 0)
+                    a->proc = a->proc_killed;
                 else
-                    a->f1c |= 1;
+                    a->flags |= 1;
                 continue;
             }
-            b->f52 = a->f04;
-            b->f54 = a->f06;
-            b->f50 -= a->f64;
-            if (b->f50 > 0) {
-                b->fa2 = b->faa;
+            b->hit_x = a->x;
+            b->hit_y = a->y;
+            b->energy -= a->damage;
+            if (b->energy > 0) {
+                b->proc = b->proc_hit;
             } else {
-                b->fa2 = b->fb2;
+                b->proc = b->proc_killed;
                 if (a->f92 != 0)
-                    a->f92->f4a += (uint32_t)(uint16_t)b->f4e;
+                    a->f92->score += (uint32_t)(uint16_t)b->points;
             }
-            if (b->fa2 == 0)
-                b->fa2 = b->fa6;
-            b->f16 = 0;
-            a->f1c |= 1;
-            j = w->f85d0;
+            if (b->proc == 0)
+                b->proc = b->proc_default;
+            b->wait = 0;
+            a->flags |= 1;
+            j = w->class3_size;
         }
     }
 
     /* 4. class 5 against classes 0, 2 and 1 */
-    a = w->f8604;
-    for (i = 0; i < w->f85d6; i++, a++) {
-        if (a->f00 == -1 || a->f64 == 0)
+    a = w->class6_sprites;
+    for (i = 0; i < w->class6_size; i++, a++) {
+        if (a->id == -1 || a->damage == 0)
             continue;
         SPR_BOX(a, aw, ah, acx, acy);
 
-        b = w->f85f0;
-        for (j = 0; j < w->f85cc; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class2_sprites;
+        for (j = 0; j < w->class2_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
             if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
                 continue;
-            SPR_HURT(b, a->f64, (int16_t)((int16_t)(bcx + acx) / 2),
+            SPR_HURT(b, a->damage, (int16_t)((int16_t)(bcx + acx) / 2),
                      (int16_t)((int16_t)(acy + bcy) / 2));
         }
 
-        b = w->f85f8;
-        for (j = 0; j < w->f85d0; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class3_sprites;
+        for (j = 0; j < w->class3_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
             if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
                 continue;
-            SPR_HURT(b, a->f64, (int16_t)((int16_t)(bcx + acx) / 2),
+            SPR_HURT(b, a->damage, (int16_t)((int16_t)(bcx + acx) / 2),
                      (int16_t)((int16_t)(acy + bcy) / 2));
         }
 
-        b = w->f85f4;
-        for (j = 0; j < w->f85ce; j++, b++) {
-            if (b->f00 == -1 || (b->f1c & 0x10))
+        b = w->class1_sprites;
+        for (j = 0; j < w->class1_size; j++, b++) {
+            if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
             if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
                 continue;
-            b->f50 -= a->f64;
-            b->f52 = (int16_t)((int16_t)(bcx + acx) / 2);
-            b->f54 = (int16_t)((int16_t)(acy + bcy) / 2);
-            b->fa2 = b->f50 > 0 ? b->faa : b->fb2;
-            if (b->fa2 == 0)
-                b->fa2 = b->fa6;
-            b->f16 = 0;                 /* here even when no handler was set */
+            b->energy -= a->damage;
+            b->hit_x = (int16_t)((int16_t)(bcx + acx) / 2);
+            b->hit_y = (int16_t)((int16_t)(acy + bcy) / 2);
+            b->proc = b->energy > 0 ? b->proc_hit : b->proc_killed;
+            if (b->proc == 0)
+                b->proc = b->proc_default;
+            b->wait = 0;                 /* here even when no handler was set */
         }
     }
     return 1;
@@ -272,12 +272,12 @@ BOOL WAP_InitRooms(WAP *w, int16_t arg)
     if (w == NULL)
         return FALSE;
     w->f4bc8 = arg;
-    w->f4bb8 = 0;               /* rooms loaded */
-    w->f4bba = 0xffff;          /* current room: none */
+    w->room_count = 0;               /* rooms loaded */
+    w->room = 0xffff;          /* current room: none */
     for (i = 0; i < 256; i++) {
-        w->rooms[i].f00 = -1;
-        w->rooms[i].f12 = 0;
-        w->rooms[i].f18 = 0;
+        w->rooms[i].index = -1;
+        w->rooms[i].tile_map_mem = 0;
+        w->rooms[i].objects_mem = 0;
     }
     return TRUE;
 }
@@ -310,16 +310,16 @@ uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
     }
     if (_lread(f, buf, 0x1818) != 0x1818)
         goto fail;
-    w->f4bb8 = 0;
-    w->f4bba = 0;
-    w->f4bbc = RD16(buf + 0x0c);    /* tile height */
-    w->f4bbe = RD16(buf + 0x0a);    /* tile width */
-    w->f4bc4 = RD16(buf + 0x06);    /* map rows */
-    w->f4bc6 = RD16(buf + 0x08);    /* map columns */
-    w->f4bc0 = RD16(buf + 0x02);    /* map left */
-    w->f4bc2 = RD16(buf + 0x04);    /* map top */
+    w->room_count = 0;
+    w->room = 0;
+    w->tile_height = RD16(buf + 0x0c);    /* tile height */
+    w->tile_width = RD16(buf + 0x0a);    /* tile width */
+    w->map_rows = RD16(buf + 0x06);    /* map rows */
+    w->map_cols = RD16(buf + 0x08);    /* map columns */
+    w->map_left = RD16(buf + 0x02);    /* map left */
+    w->map_top = RD16(buf + 0x04);    /* map top */
     for (i = 0; i < 256; i++)
-        memcpy(&w->f4fca[i], buf + 0x18 + i * 0x18, 0x18);
+        memcpy(&w->tiles[i], buf + 0x18 + i * 0x18, 0x18);
     GlobalUnlock(hbuf);
     GlobalFree(hbuf);
 
@@ -334,65 +334,65 @@ uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
     }
     if (_lread(f, buf, 0x3500) != 0x3500)
         goto fail;
-    size = (uint16_t)(w->f4bc4 * w->f4bc6 * 2);
+    size = (uint16_t)(w->map_rows * w->map_cols * 2);
 
     for (i = 0; i < 256; i++) {
         rec = buf + i * 0x35;
         room = &w->rooms[i];
         if (RD16(rec) == -1) {
-            room->f00 = -1;
+            room->index = -1;
             continue;
         }
-        room->f00 = (int16_t)i;
-        w->f4bb8++;
-        room->f02 = RD16(rec + 0x19);   /* tile image */
-        room->f04 = RD16(rec + 0x1b);   /* room above */
-        room->f06 = RD16(rec + 0x1d);   /* room below */
-        room->f08 = RD16(rec + 0x1f);   /* room to the right */
-        room->f0a = RD16(rec + 0x21);   /* room to the left */
-        room->f0c = RD16(rec + 0x23);   /* room drawn under this one */
-        room->f0e = RD16(rec + 0x25);   /* object count */
+        room->index = (int16_t)i;
+        w->room_count++;
+        room->tile_image = RD16(rec + 0x19);   /* tile image */
+        room->room_up = RD16(rec + 0x1b);   /* room above */
+        room->room_down = RD16(rec + 0x1d);   /* room below */
+        room->room_right = RD16(rec + 0x1f);   /* room to the right */
+        room->room_left = RD16(rec + 0x21);   /* room to the left */
+        room->under_room = RD16(rec + 0x23);   /* room drawn under this one */
+        room->object_count = RD16(rec + 0x25);   /* object count */
 
         /* the tile map */
         _llseek(f, RD32(rec + 0x2d), 0);
-        if (room->f12 != 0) {
-            GlobalUnlock(room->f12);
-            if (GlobalFree(room->f12) != 0)     /* sic: GlobalFree returns 0 when it worked */
-                room->f12 = 0;
+        if (room->tile_map_mem != 0) {
+            GlobalUnlock(room->tile_map_mem);
+            if (GlobalFree(room->tile_map_mem) != 0)     /* sic: GlobalFree returns 0 when it worked */
+                room->tile_map_mem = 0;
         }
-        room->f12 = GlobalAlloc(GMEM_FIXED, size);
-        if (room->f12 == 0)
+        room->tile_map_mem = GlobalAlloc(GMEM_FIXED, size);
+        if (room->tile_map_mem == 0)
             goto fail;
-        room->f14 = GlobalLock(room->f12);
-        if (_lread(f, room->f14, size) != size)
+        room->tile_map = GlobalLock(room->tile_map_mem);
+        if (_lread(f, room->tile_map, size) != size)
             goto fail;
 
         /* the objects */
-        if (room->f0e != 0) {
+        if (room->object_count != 0) {
             uint16_t osize;
 
             ofs = RD32(rec + 0x31);
             if (ofs == 0)
                 goto fail;
             _llseek(f, ofs, 0);
-            osize = (uint16_t)(room->f0e * 0x66);
-            if (room->f18 != 0) {
-                GlobalUnlock(room->f18);
-                if (GlobalFree(room->f18) != 0)
-                    room->f18 = 0;
+            osize = (uint16_t)(room->object_count * 0x66);
+            if (room->objects_mem != 0) {
+                GlobalUnlock(room->objects_mem);
+                if (GlobalFree(room->objects_mem) != 0)
+                    room->objects_mem = 0;
             }
-            room->f18 = GlobalAlloc(GMEM_FIXED, osize);
-            if (room->f18 == 0)
+            room->objects_mem = GlobalAlloc(GMEM_FIXED, osize);
+            if (room->objects_mem == 0)
                 goto fail;
-            room->f1a = GlobalLock(room->f18);
-            if (_lread(f, room->f1a, osize) != osize)
+            room->objects = GlobalLock(room->objects_mem);
+            if (_lread(f, room->objects, osize) != osize)
                 goto fail;
         }
     }
     GlobalUnlock(hbuf);
     GlobalFree(hbuf);
     _lclose(f);
-    return w->f4bb8;
+    return w->room_count;
 
 fail:
     if (f != HFILE_ERROR)
@@ -406,7 +406,7 @@ BOOL WAP_SetObjectProc(WAP *w, SPRITEPROC proc, uint16_t type)
 {
     if (w == NULL || (uint16_t)(type - 1) >= 0xff)
         return FALSE;
-    w->f4bca[type - 1] = proc;
+    w->object_proc[type - 1] = proc;
     return TRUE;
 }
 
@@ -425,69 +425,69 @@ WAPSPRITE *WAP_SpawnObject(WAP *w, uint16_t n)
     n--;
     if (n >= 0x2f)
         return NULL;
-    if (w->f4bba == 0 || w->f4bba > 0x100)
+    if (w->room == 0 || w->room > 0x100)
         return NULL;
-    room = &w->rooms[w->f4bba - 1];
-    if ((uint16_t)room->f0e <= n)
+    room = &w->rooms[w->room - 1];
+    if ((uint16_t)room->object_count <= n)
         return NULL;
-    if (room->f1a == NULL)
+    if (room->objects == NULL)
         return NULL;
-    obj = &room->f1a[n];
+    obj = &room->objects[n];
 
     /* flags: 0x0001 with 0x1000, or 0x0002 with 0x4000: not (again) */
-    if ((obj->f52 & 0x0001) && (obj->f52 & 0x1000))
+    if ((obj->flags & 0x0001) && (obj->flags & 0x1000))
         return NULL;
-    if ((obj->f52 & 0x0002) && (obj->f52 & 0x4000))
+    if ((obj->flags & 0x0002) && (obj->flags & 0x4000))
         return NULL;
 
-    if ((uint16_t)(obj->f50 - 1) < 0xff)
-        proc = w->f4bca[obj->f50 - 1];
+    if ((uint16_t)(obj->type - 1) < 0xff)
+        proc = w->object_proc[obj->type - 1];
     else
         proc = 0;
     if (proc == 0)
         return NULL;
 
-    spr = WAP_AddSprite(w, proc, obj->f00, obj->f54);
+    spr = WAP_AddSprite(w, proc, obj->f00, obj->sprite_class);
     if (spr == NULL)
         return NULL;
 
-    obj->f52 |= 0x3000;
-    spr->f04 = obj->f02;
-    spr->f06 = obj->f04;
-    spr->f0c = obj->f06;
-    spr->f0e = obj->f08;
-    spr->f10 = obj->f0a;
-    spr->f12 = obj->f0c;
+    obj->flags |= 0x3000;
+    spr->x = obj->x;
+    spr->y = obj->y;
+    spr->image = obj->image;
+    spr->frame = obj->frame;
+    spr->width = obj->width;
+    spr->height = obj->height;
     spr->f14 = obj->f0e;
-    spr->f16 = obj->f10;
+    spr->wait = obj->wait;
     spr->f1a = obj->f12;
-    spr->f1c = obj->f14;
-    spr->f1e = obj->f16;
+    spr->flags = obj->sprite_flags;
+    spr->draw_flags = obj->draw_flags;
     spr->f22 = obj->f18;
     spr->f24 = obj->f1a;
     spr->f26 = obj->f1c;
     spr->f28 = obj->f1e;
     spr->f2a = obj->f20;
     spr->f2c = obj->f22;
-    spr->f2e = obj->f24;
-    spr->f30 = obj->f26;
-    spr->f4a = (uint32_t)(uint16_t)obj->f28;
-    spr->f4e = obj->f2a;
-    spr->f50 = obj->f2c;
-    spr->f56 = obj->f2e;
+    spr->step = obj->f24;
+    spr->step2 = obj->f26;
+    spr->score = (uint32_t)(uint16_t)obj->score;
+    spr->points = obj->points;
+    spr->energy = obj->energy;
+    spr->dir = obj->f2e;
     spr->f58 = obj->f30;
     spr->f5a = obj->f32;
-    spr->f5c = obj->f34;
-    spr->f5e = obj->f36;
-    spr->f60 = obj->f38;
+    spr->facing = obj->f34;
+    spr->gun_x = obj->f36;
+    spr->gun_y = obj->f38;
     spr->f62 = obj->f3a;
-    spr->f64 = obj->f3c;
-    spr->fc2 = obj->f3e;        /* the hit box, four words */
-    spr->fc4 = obj->f40;
-    spr->fc6 = obj->f42;
-    spr->fc8 = obj->f44;
-    spr->f20 = obj->f52;
-    spr->f9e = obj;
+    spr->damage = obj->damage;
+    spr->box_left = obj->box_left;        /* the hit box, four words */
+    spr->box_top = obj->box_top;
+    spr->box_right = obj->box_right;
+    spr->box_bottom = obj->box_bottom;
+    spr->obj_flags = obj->flags;
+    spr->obj = obj;
     return spr;
 }
 
@@ -499,10 +499,10 @@ int16_t WAP_SpawnRoomObjects(WAP *w)
     uint16_t n;
     uint16_t r;
 
-    if (w->f4bba == 0 || w->f4bba > 0x100)
+    if (w->room == 0 || w->room > 0x100)
         return 0;
-    r = w->f4bba - 1;
-    for (n = 1; (uint16_t)w->rooms[r].f0e >= n; n++)
+    r = w->room - 1;
+    for (n = 1; (uint16_t)w->rooms[r].object_count >= n; n++)
         if (WAP_SpawnObject(w, n) != NULL)
             count++;
     return count;
@@ -516,48 +516,48 @@ BOOL WAP_StoreObject(WAP *w, WAPSPRITE *spr)
     WAPOBJ *obj;
 
     (void)w;
-    if (spr == NULL || spr->f00 == -1 || !(spr->f20 & 0x2000))
+    if (spr == NULL || spr->id == -1 || !(spr->obj_flags & 0x2000))
         return FALSE;
-    if (spr->f20 & 0x0002) {
-        obj = spr->f9e;
-        obj->f02 = spr->f04;
-        obj->f04 = spr->f06;
-        obj->f06 = spr->f0c;
-        obj->f08 = spr->f0e;
-        obj->f0a = spr->f10;
-        obj->f0c = spr->f12;
+    if (spr->obj_flags & 0x0002) {
+        obj = spr->obj;
+        obj->x = spr->x;
+        obj->y = spr->y;
+        obj->image = spr->image;
+        obj->frame = spr->frame;
+        obj->width = spr->width;
+        obj->height = spr->height;
         obj->f0e = spr->f14;
-        obj->f10 = spr->f16;
+        obj->wait = spr->wait;
         obj->f12 = spr->f1a;
-        obj->f14 = spr->f1c;
-        obj->f16 = spr->f1e;
+        obj->sprite_flags = spr->flags;
+        obj->draw_flags = spr->draw_flags;
         obj->f18 = spr->f22;
         obj->f1a = spr->f24;
         obj->f1c = spr->f26;
         obj->f1e = spr->f28;
         obj->f20 = spr->f2a;
         obj->f22 = spr->f2c;
-        obj->f24 = spr->f2e;
-        obj->f26 = spr->f30;
-        obj->f28 = (int16_t)spr->f4a;   /* the low word */
-        obj->f2a = spr->f4e;
-        obj->f2c = spr->f50;
-        obj->f2e = spr->f56;
+        obj->f24 = spr->step;
+        obj->f26 = spr->step2;
+        obj->score = (int16_t)spr->score;   /* the low word */
+        obj->points = spr->points;
+        obj->energy = spr->energy;
+        obj->f2e = spr->dir;
         obj->f30 = spr->f58;
         obj->f32 = spr->f5a;
-        obj->f34 = spr->f5c;
-        obj->f36 = spr->f5e;
-        obj->f38 = spr->f60;
+        obj->f34 = spr->facing;
+        obj->f36 = spr->gun_x;
+        obj->f38 = spr->gun_y;
         obj->f3a = spr->f62;
-        obj->f3c = spr->f64;
-        obj->f3e = spr->fc2;
-        obj->f40 = spr->fc4;
-        obj->f42 = spr->fc6;
-        obj->f44 = spr->fc8;
-        obj->f52 = spr->f20;
-        obj->f46 = spr->f6a;
-        obj->f48 = spr->f70;
-        obj->f4a = (uint32_t)(uintptr_t)spr->fa2;           /* the sprite's current behaviour */
+        obj->damage = spr->damage;
+        obj->box_left = spr->box_left;
+        obj->box_top = spr->box_top;
+        obj->box_right = spr->box_right;
+        obj->box_bottom = spr->box_bottom;
+        obj->flags = spr->obj_flags;
+        obj->f46 = spr->hit_state;
+        obj->state = spr->state;
+        obj->proc = (uint32_t)(uintptr_t)spr->proc;           /* the sprite's current behaviour */
     }
     return TRUE;
 }
@@ -566,11 +566,11 @@ BOOL WAP_StoreObject(WAP *w, WAPSPRITE *spr)
  * WAP_StoreObject for every sprite. Returns how many were room objects. */
 int16_t WAP_StoreAllObjects(WAP *w)
 {
-    WAPSPRITE *spr = w->f85ec;
+    WAPSPRITE *spr = w->sprites;
     int16_t count = 0;
     uint16_t i;
 
-    for (i = 0; i < w->f85da; i++, spr++)
+    for (i = 0; i < w->sprite_count; i++, spr++)
         count += WAP_StoreObject(w, spr);
     return count;
 }
@@ -591,50 +591,50 @@ BOOL WAP_SetRoom(WAP *w, uint16_t r)
         return FALSE;
     r--;
     room = &w->rooms[r];
-    if (room->f00 == -1)
+    if (room->index == -1)
         return FALSE;
-    if (room->f0c != 0)
-        WAP_DrawRoomLayer(w, room->f0c);
-    img = room->f02;
+    if (room->under_room != 0)
+        WAP_DrawRoomLayer(w, room->under_room);
+    img = room->tile_image;
     if (img == 0)
         return FALSE;
     img--;
-    if (w->images[img].f00 == -1)
+    if (w->images[img].slot == -1)
         return FALSE;
-    if (w->images[img].f04 != w->f4bbe || w->images[img].f06 != w->f4bbc)
+    if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
         return FALSE;
     img++;
 
     /* the tiles' centres */
-    y = (int16_t)((w->f4bbc >> 1) + w->f4bc2 - 1);
+    y = (int16_t)((w->tile_height >> 1) + w->map_top - 1);
     k = 0;
-    for (row = 0; row < w->f4bc4; row++) {
-        x = (int16_t)((w->f4bbe >> 1) + w->f4bc0 - 1);
-        for (col = 0; col < w->f4bc6; col++) {
-            pat = sub_1_1226(w, x, y, img, room->f14[k++]);
+    for (row = 0; row < w->map_rows; row++) {
+        x = (int16_t)((w->tile_width >> 1) + w->map_left - 1);
+        for (col = 0; col < w->map_cols; col++) {
+            pat = WAP_AddPat(w, x, y, img, room->tile_map[k++]);
             if (pat == NULL)
                 return FALSE;
-            pat->f0c |= 1;
-            pat->f0a |= 1;
-            x += w->f4bbe;
+            pat->draw_flags |= 1;
+            pat->flags |= 1;
+            x += w->tile_width;
         }
-        y += w->f4bbc;
+        y += w->tile_height;
     }
-    w->f4bba = r + 1;
-    w->f2624 = 1;
+    w->room = r + 1;
+    w->full_redraw = 1;
 
     drawn = 0;     /* counted but not used */
-    for (i = 0; i < w->f4bae; i++) {
-        pat = &w->f4bb2[i];
-        if (pat->f00 == -1)
+    for (i = 0; i < w->pat_count; i++) {
+        pat = &w->pats[i];
+        if (pat->index == -1)
             continue;
-        if (pat->f0c & 1)
-            drawn += sub_1_1336(w, pat);
+        if (pat->draw_flags & 1)
+            drawn += WAP_DrawPatNoClip(w, pat);
         else
-            drawn += sub_1_179a(w, pat);
+            drawn += WAP_DrawPat(w, pat);
     }
     (void)drawn;
-    sub_1_03f0(w, 1, 2);
+    WAP_CopyPage(w, 1, 2);
     return TRUE;
 }
 
@@ -654,65 +654,65 @@ BOOL WAP_ChangeRoom(WAP *w, uint16_t r)
         return FALSE;
     r--;
     room = &w->rooms[r];
-    if (room->f00 == -1)
+    if (room->index == -1)
         return FALSE;
-    if (room->f0c != 0)
-        WAP_DrawRoomLayer(w, room->f0c);
-    img = room->f02;
+    if (room->under_room != 0)
+        WAP_DrawRoomLayer(w, room->under_room);
+    img = room->tile_image;
     if (img == 0)
         return FALSE;
     img--;
-    if (w->images[img].f00 == -1)
+    if (w->images[img].slot == -1)
         return FALSE;
-    if (w->images[img].f04 != w->f4bbe || w->images[img].f06 != w->f4bbc)
+    if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
         return FALSE;
     img++;
 
-    y = (int16_t)((w->f4bbc >> 1) + w->f4bc2 - 1);
+    y = (int16_t)((w->tile_height >> 1) + w->map_top - 1);
     k = 0;
     rr = 0;
     cc = 0;
-    for (row = 0; row < w->f4bc4; row++) {
-        x = (int16_t)((w->f4bbe >> 1) + w->f4bc0 - 1);
-        for (col = 0; col < w->f4bc6; col++) {
+    for (row = 0; row < w->map_rows; row++) {
+        x = (int16_t)((w->tile_width >> 1) + w->map_left - 1);
+        for (col = 0; col < w->map_cols; col++) {
             /* the same place in the current room's map, kept inside it */
             ocol = cc < 0 ? 0 : cc;
             orow = rr < 0 ? 0 : rr;
-            if (w->f4bc6 <= (uint16_t)ocol)
-                ocol = (int16_t)(w->f4bc6 - 1);
-            if (w->f4bc4 <= (uint16_t)orow)
-                orow = (int16_t)(w->f4bc4 - 1);
-            tile = room->f14[k++];
+            if (w->map_cols <= (uint16_t)ocol)
+                ocol = (int16_t)(w->map_cols - 1);
+            if (w->map_rows <= (uint16_t)orow)
+                orow = (int16_t)(w->map_rows - 1);
+            tile = room->tile_map[k++];
             /* the current room is assumed set (w->f4bba 1 to 256) */
-            if (w->rooms[w->f4bba - 1].f14[(uint16_t)(w->f4bc6 * (uint16_t)orow) + (uint16_t)ocol] != tile) {
-                pat = sub_1_1226(w, x, y, img, tile);
+            if (w->rooms[w->room - 1].tile_map[(uint16_t)(w->map_cols * (uint16_t)orow) + (uint16_t)ocol] != tile) {
+                pat = WAP_AddPat(w, x, y, img, tile);
                 if (pat == NULL)
                     return FALSE;
-                pat->f0c |= 1;
-                pat->f0a |= 1;
+                pat->draw_flags |= 1;
+                pat->flags |= 1;
             }
-            x += w->f4bbe;
+            x += w->tile_width;
             cc++;
         }
-        y += w->f4bbc;
+        y += w->tile_height;
         cc = 0;
         rr++;
     }
-    w->f4bba = r + 1;
-    w->f2624 = 1;
+    w->room = r + 1;
+    w->full_redraw = 1;
 
     drawn = 0;     /* counted but not used */
-    for (i = 0; i < w->f4bae; i++) {
-        pat = &w->f4bb2[i];
-        if (pat->f00 == -1)
+    for (i = 0; i < w->pat_count; i++) {
+        pat = &w->pats[i];
+        if (pat->index == -1)
             continue;
-        if (pat->f0c & 1)
-            drawn += sub_1_1336(w, pat);
+        if (pat->draw_flags & 1)
+            drawn += WAP_DrawPatNoClip(w, pat);
         else
-            drawn += sub_1_179a(w, pat);
+            drawn += WAP_DrawPat(w, pat);
     }
     (void)drawn;
-    sub_1_03f0(w, 1, 2);
+    WAP_CopyPage(w, 1, 2);
     return TRUE;
 }
 
@@ -732,42 +732,42 @@ BOOL WAP_DrawRoomLayer(WAP *w, uint16_t r)
         return FALSE;
     r--;
     room = &w->rooms[r];
-    if (room->f00 == -1)
+    if (room->index == -1)
         return FALSE;
-    img = room->f02;
+    img = room->tile_image;
     if (img == 0)
         return FALSE;
     img--;
-    if (w->images[img].f00 == -1)
+    if (w->images[img].slot == -1)
         return FALSE;
-    if (w->images[img].f04 != w->f4bbe || w->images[img].f06 != w->f4bbc)
+    if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
         return FALSE;
     img++;
 
-    y = (int16_t)((w->f4bbc >> 1) + w->f4bc2 - 1);
+    y = (int16_t)((w->tile_height >> 1) + w->map_top - 1);
     k = 0;
-    for (row = 0; row < w->f4bc4; row++) {
-        x = (int16_t)((w->f4bbe >> 1) + w->f4bc0 - 1);
-        for (col = 0; col < w->f4bc6; col++) {
-            pat = sub_1_1226(w, x, y, img, room->f14[k++]);
+    for (row = 0; row < w->map_rows; row++) {
+        x = (int16_t)((w->tile_width >> 1) + w->map_left - 1);
+        for (col = 0; col < w->map_cols; col++) {
+            pat = WAP_AddPat(w, x, y, img, room->tile_map[k++]);
             if (pat == NULL)
                 return FALSE;
-            pat->f0c |= 1;
-            pat->f0a |= 1;
-            x += w->f4bbe;
+            pat->draw_flags |= 1;
+            pat->flags |= 1;
+            x += w->tile_width;
         }
-        y += w->f4bbc;
+        y += w->tile_height;
     }
 
     drawn = 0;     /* counted but not used */
-    for (i = 0; i < w->f4bae; i++) {
-        pat = &w->f4bb2[i];
-        if (pat->f00 == -1)
+    for (i = 0; i < w->pat_count; i++) {
+        pat = &w->pats[i];
+        if (pat->index == -1)
             continue;
-        if (pat->f0c & 1)
-            drawn += sub_1_1336(w, pat);
+        if (pat->draw_flags & 1)
+            drawn += WAP_DrawPatNoClip(w, pat);
         else
-            drawn += sub_1_179a(w, pat);
+            drawn += WAP_DrawPat(w, pat);
     }
     (void)drawn;
     return TRUE;
@@ -779,51 +779,51 @@ BOOL WAP_DrawRoomLayer(WAP *w, uint16_t r)
 /* 1:9222 */
 int16_t WAP_GetRoomUp(WAP *w)
 {
-    uint16_t r = w->f4bba;
+    uint16_t r = w->room;
 
     if (r == 0)
         return 0;
     r--;
-    if (w->rooms[r].f00 == -1)
+    if (w->rooms[r].index == -1)
         return 0;
-    return w->rooms[r].f04;
+    return w->rooms[r].room_up;
 }
 
 /* 1:9256 */
 int16_t WAP_GetRoomDown(WAP *w)
 {
-    uint16_t r = w->f4bba;
+    uint16_t r = w->room;
 
     if (r == 0)
         return 0;
     r--;
-    if (w->rooms[r].f00 == -1)
+    if (w->rooms[r].index == -1)
         return 0;
-    return w->rooms[r].f06;
+    return w->rooms[r].room_down;
 }
 
 /* 1:928A */
 int16_t WAP_GetRoomRight(WAP *w)
 {
-    uint16_t r = w->f4bba;
+    uint16_t r = w->room;
 
     if (r == 0)
         return 0;
     r--;
-    if (w->rooms[r].f00 == -1)
+    if (w->rooms[r].index == -1)
         return 0;
-    return w->rooms[r].f08;
+    return w->rooms[r].room_right;
 }
 
 /* 1:92BE */
 int16_t WAP_GetRoomLeft(WAP *w)
 {
-    uint16_t r = w->f4bba;
+    uint16_t r = w->room;
 
     if (r == 0)
         return 0;
     r--;
-    if (w->rooms[r].f00 == -1)
+    if (w->rooms[r].index == -1)
         return 0;
-    return w->rooms[r].f0a;
+    return w->rooms[r].room_left;
 }

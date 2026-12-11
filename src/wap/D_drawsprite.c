@@ -1,4 +1,4 @@
-/* D_draw2.c: 1:4CD8, drawing an RLE-compressed sprite into the back page.
+/* D_drawsprite.c: 1:4CD8, drawing an RLE-compressed sprite into the back page.
  *
  * The sprite's frame is a run-length coded 8-bit bitmap in the Windows BI_RLE8 format, as stored in
  * MICRO1.IMG: pairs of bytes, (count, colour) for a run of one colour, or (0, code) for an escape:
@@ -60,7 +60,7 @@ static int skip_line(const uint8_t **psrc)
 static int16_t draw_rows(WAP *w, WAPSPRITE *spr, const uint8_t *src, int16_t row, int16_t rowlimit,
                          int rowstep, int16_t xstart, int dir)
 {
-    uint8_t *page = w->f2f40;
+    uint8_t *page = w->page1;
     int32_t base, pos, near, far;
     uint8_t count, code;
 
@@ -70,13 +70,13 @@ static int16_t draw_rows(WAP *w, WAPSPRITE *spr, const uint8_t *src, int16_t row
 next_row:
     if (rowstep < 0 ? rowlimit > row : rowlimit < row)
         return 1;
-    base = (int32_t)w->f37ae[row];
+    base = (int32_t)w->row_offset[row];
     if (dir > 0) {
-        near = base + spr->fba;
-        far = base + spr->fbe;
+        near = base + spr->clip_left;
+        far = base + spr->clip_right;
     } else {
-        near = base + spr->fbe;
-        far = base + spr->fba;
+        near = base + spr->clip_right;
+        far = base + spr->clip_left;
     }
     pos = base + xstart;
 
@@ -231,7 +231,7 @@ end_of_line:
  * mirrored, 2|4 or 8 both; 0x80 blinking: drawn every other call (0x100 is the phase).
  * Returns 1 when the sprite was considered (drawn, or off its rectangle), 0 when there is nothing
  * to draw. */
-int16_t sub_1_4cd8(WAP *w, WAPSPRITE *spr)
+int16_t WAP_DrawSprite(WAP *w, WAPSPRITE *spr)
 {
     WAPIMAGE *img;
     uint16_t frame, nframes, flags;
@@ -240,46 +240,46 @@ int16_t sub_1_4cd8(WAP *w, WAPSPRITE *spr)
     const uint8_t *src;
     int variant;
 
-    if (spr->f00 == -1 || spr->f0c == 0 || spr->f0e == 0)
+    if (spr->id == -1 || spr->image == 0 || spr->frame == 0)
         return 0;
-    if (spr->f1e & 0x80) {
-        if (spr->f1e & 0x100) {
-            spr->f1e &= ~0x100;
+    if (spr->draw_flags & 0x80) {
+        if (spr->draw_flags & 0x100) {
+            spr->draw_flags &= ~0x100;
             return 0;
         }
-        spr->f1e |= 0x100;
+        spr->draw_flags |= 0x100;
     }
 
-    frame = spr->f0e - 1;
-    img = &w->images[spr->f0c - 1];
-    width = img->f04;
-    height = img->f06;
-    left = spr->f04 - (int16_t)((uint16_t)width >> 1) + 1;
-    top = spr->f06 - (int16_t)((uint16_t)height >> 1) + 1;
+    frame = spr->frame - 1;
+    img = &w->images[spr->image - 1];
+    width = img->width;
+    height = img->height;
+    left = spr->x - (int16_t)((uint16_t)width >> 1) + 1;
+    top = spr->y - (int16_t)((uint16_t)height >> 1) + 1;
 
-    if (spr->fba == -1) {
-        spr->fba = 0;
-        spr->fbc = 0;
-        spr->fbe = w->f261e - 1;
-        spr->fc0 = w->f2620 - 1;
-    } else if (spr->fba > spr->fbe || spr->fbc > spr->fc0) {
+    if (spr->clip_left == -1) {
+        spr->clip_left = 0;
+        spr->clip_top = 0;
+        spr->clip_right = w->width - 1;
+        spr->clip_bottom = w->height - 1;
+    } else if (spr->clip_left > spr->clip_right || spr->clip_top > spr->clip_bottom) {
         goto off;
     }
-    if (spr->fbe < left || spr->fc0 < top)
+    if (spr->clip_right < left || spr->clip_bottom < top)
         goto off;
     right = width + left - 1;
-    if (right < spr->fba)
+    if (right < spr->clip_left)
         goto off;
     bottom = height + top - 1;
-    if (bottom < spr->fbc)
+    if (bottom < spr->clip_top)
         goto off;
 
-    if (img->f00 == -1)
+    if (img->slot == -1)
         return 0;
 
     /* which of the four copies, and the frame within the image */
-    flags = spr->f1e;
-    nframes = img->f02;
+    flags = spr->draw_flags;
+    nframes = img->frame_count;
     if (frame < nframes) {
         if (flags & 8)
             variant = RLE_BOTH;
@@ -306,47 +306,47 @@ int16_t sub_1_4cd8(WAP *w, WAPSPRITE *spr)
         }
     }
 
-    src = img->f18 + img->f10[frame];
+    src = img->data + img->frame_offset[frame];
 
     if (variant == RLE_ASIS || variant == RLE_HFLIP) {
         /* the coded rows start at the bottom: skip those below the rectangle */
         ytop = top;
-        if (spr->fbc > top)
-            ytop = spr->fbc;
+        if (spr->clip_top > top)
+            ytop = spr->clip_top;
         row = bottom;
-        if (spr->fc0 < bottom) {
+        if (spr->clip_bottom < bottom) {
             do {
                 row--;
                 if (!skip_line(&src))
                     return 1;
-            } while (spr->fc0 < row);
+            } while (spr->clip_bottom < row);
         }
         ybot = row;
     } else {
         /* upside down: the bottom coded row is drawn at the top; skip those above the rectangle */
         ybot = bottom;
-        if (bottom > spr->fc0)
-            ybot = spr->fc0;
+        if (bottom > spr->clip_bottom)
+            ybot = spr->clip_bottom;
         row = top;
-        if (spr->fbc > top) {
+        if (spr->clip_top > top) {
             do {
                 row++;
                 if (!skip_line(&src))
                     return 1;
-            } while (spr->fbc > row);
+            } while (spr->clip_top > row);
         }
         ytop = row;
     }
 
     /* the rectangle drawn */
-    spr->fd4 = spr->fba >= left ? spr->fba : left;
-    spr->fd6 = ytop;
-    spr->fd8 = spr->fbe <= right ? spr->fbe : right;
-    spr->fda = spr->fc0 <= bottom ? spr->fc0 : bottom;
-    spr->fdc = spr->fd8 - spr->fd4 + 1;
-    spr->fde = spr->fda - spr->fd6 + 1;
-    spr->fe0 = (int32_t)w->f37ae[spr->fd6] + spr->fd4;
-    spr->fd2 = w->f2620 - spr->fde - ytop;  /* its first row counted from the bottom of the page */
+    spr->drawn_left = spr->clip_left >= left ? spr->clip_left : left;
+    spr->drawn_top = ytop;
+    spr->drawn_right = spr->clip_right <= right ? spr->clip_right : right;
+    spr->drawn_bottom = spr->clip_bottom <= bottom ? spr->clip_bottom : bottom;
+    spr->drawn_width = spr->drawn_right - spr->drawn_left + 1;
+    spr->drawn_height = spr->drawn_bottom - spr->drawn_top + 1;
+    spr->drawn_ofs = (int32_t)w->row_offset[spr->drawn_top] + spr->drawn_left;
+    spr->drawn_row = w->height - spr->drawn_height - ytop;  /* its first row counted from the bottom of the page */
 
     switch (variant) {
     case RLE_ASIS:
@@ -360,6 +360,6 @@ int16_t sub_1_4cd8(WAP *w, WAPSPRITE *spr)
     }
 
 off:
-    spr->fd4 = -1;
+    spr->drawn_left = -1;
     return 1;
 }
