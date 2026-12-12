@@ -180,7 +180,7 @@ the texts are in [licenses/](licenses)):
 | [ymfmidi](https://github.com/devinacker/ymfmidi) by Devin Acker | playing MIDI on it | BSD 3-clause |
 | [DMXOPL](https://github.com/sneakernets/DMXOPL) by sneakernets | the General MIDI FM instruments | MIT |
 | [TinySoundFont](https://github.com/schellingb/TinySoundFont) by Bernhard Schelling | SoundFonts, MIDI files | MIT |
-| [DejaVu Sans Mono](https://dejavu-fonts.github.io/) | the menu and dialog font | Bitstream Vera |
+| [Spleen](https://github.com/fcambus/spleen) by Frederic Cambus | the menu and dialog font | BSD 2-clause |
 | [SDL2](https://libsdl.org/) | window, input, audio; its Java part in the Android app | zlib |
 
 Game Files

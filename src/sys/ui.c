@@ -1205,7 +1205,7 @@ static const char *const about_lines[] = {
     "Crazy Computers (1993) by Brian L. Goble",
     "",
     "Also: SDL2, ymfm, ymfmidi, DMXOPL, TinySoundFont,",
-    "DejaVu Sans Mono (see the licenses folder)",
+    "the Spleen font (see the licenses folder)",
 };
 #define ABOUT_LINES ((int)(sizeof about_lines / sizeof about_lines[0]))
 
