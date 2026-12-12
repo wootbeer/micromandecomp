@@ -1311,6 +1311,9 @@ static void pad_add(int index)
             if (p->gc)
                 plat_log("gamepad: %s", SDL_GameControllerName(p->gc));
         } else {
+            const char *name = SDL_JoystickNameForIndex(index);
+            if (name && strstr(name, "Accelerometer"))
+                return;             /* a tilt sensor, not a pad (with SDL's hint not taken) */
             p->joy = SDL_JoystickOpen(index);
             if (p->joy)
                 plat_log("joystick (no known layout; hat, stick and buttons 0-3 used): %s",
@@ -1643,6 +1646,8 @@ int main(int argc, char **argv)
     }
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");    /* Back is Esc, not quit */
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    /* SDL makes Android's tilt sensor a joystick, which would steer the player as the device is held */
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
