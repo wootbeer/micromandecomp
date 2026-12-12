@@ -4,6 +4,8 @@
   match.py cmp FILE.C [CL FLAGS...]       compile, then compare every function that has a
                                           /* 2:59fc */ comment on the line before it
   match.py dis FILE.OBJ NAME              disassemble one function of an object file
+  match.py all                            compare every file in decomp/match and write
+                                          decomp/match/STATUS.md
 
 Needs DOSBox and Microsoft Visual C++ 1.52 (the folder holding MSVC15\\BIN, ...): set $MSVC_DIR
 to it (default ~/vc152/iso, the CD's files). The compiler is never part of the repository.
@@ -21,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ne as nelib  # noqa: E402
 
-DEFAULT_FLAGS = ['/c', '/AM', '/G2s', '/Oxs', '/Zp1', '/W3']
+DEFAULT_FLAGS = ['/c', '/AM', '/G3s', '/Oxr', '/Zp1', '/W3']
 
 
 def msvc_dir():
@@ -214,13 +216,72 @@ def compare(name, seg, off, obj):
     return '\n'.join(lines), False
 
 
-FUNC = re.compile(r'/\*\s*(\d):([0-9a-fA-F]{4})\s*\*/\s*\n[^\n(]*?\b(\w+)\s*\(', re.M)
+FUNC = re.compile(r'/\*\s*(\d):([0-9a-fA-F]{4})\s*\*/\s*\n(?:\s*/\*(?:[^*]|\*(?!/))*\*/\s*\n)*'
+                  r'[^\n(]*?\b(\w+)\s*\(', re.M)
+
+
+def check_file(path, flags=None):
+    """[(name, address, size, matched)] for the functions of one file; None if it didn't compile"""
+    data, out = compile_c(path, flags or DEFAULT_FLAGS, include=os.path.dirname(os.path.abspath(path)))
+    if data is None:
+        print(f'{os.path.basename(path)}: compile failed\n{out}')
+        return None
+    obj = Obj(data)
+    res = []
+    for m in FUNC.finditer(open(path).read()):
+        seg, off, name = int(m.group(1)), int(m.group(2), 16), m.group(3)
+        got = obj.function(name)
+        text, good = compare(name, seg, off, obj)
+        res.append((name, f'{seg}:{off:04x}', len(got[0]) if got else 0, good))
+    return res
+
+
+def all_funcs():
+    n = 0
+    for line in open(os.path.join(os.path.dirname(HERE), 'functions.txt')):
+        if ':' in line and not line.startswith('#'):
+            seg, off = line.split()[0].split(':')
+            if not (seg == '2' and 0x8a04 <= int(off, 16) < 0xa220):
+                n += 1
+    return n
+
+
+def status():
+    here = os.path.join(os.path.dirname(HERE), 'match')
+    rows, total, done, nbytes = [], 0, 0, 0
+    for f in sorted(os.listdir(here)):
+        if not f.endswith('.c'):
+            continue
+        res = check_file(os.path.join(here, f))
+        if res is None:
+            rows.append(f'| {f} | does not compile | | |')
+            continue
+        ok = [r for r in res if r[3]]
+        total += len(res)
+        done += len(ok)
+        nbytes += sum(r[2] for r in ok)
+        rows.append(f'| {f} | {len(ok)} of {len(res)} | {sum(r[2] for r in ok)} | '
+                    + ', '.join(f'{r[0]}' + ('' if r[3] else ' (differs)') for r in res) + ' |')
+        print(f'{f}: {len(ok)} of {len(res)} match')
+    text = ['Matching status', '===============', '',
+            'Written by `python decomp/tools/match.py all`. A function counts when every byte of it',
+            'matches MICRO1.EXE (only the bytes fixups fill in are left out).', '',
+            f'{done} of {total} functions written so far match ({nbytes} bytes); the game and the engine',
+            f'have {all_funcs()} functions in all (the C run-time at 2:8A04-A220 comes from the compiler\'s',
+            'library and is not written).', '',
+            '| File | Matching | Bytes | Functions |', '|---|---|---|---|'] + rows
+    open(os.path.join(here, 'STATUS.md'), 'w').write('\n'.join(text) + '\n')
+    return 0
 
 
 def main():
+    if len(sys.argv) == 2 and sys.argv[1] == 'all':
+        return status()
     if len(sys.argv) < 3:
         print(__doc__)
         return 2
+    if sys.argv[1] == 'all':
+        return status()
     cmd, path = sys.argv[1], sys.argv[2]
     flags = sys.argv[3:] or DEFAULT_FLAGS
     if '/c' not in flags:

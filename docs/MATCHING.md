@@ -39,9 +39,10 @@ set LIB=C:\MSVC15\LIB
 What is known
 -------------
 
-- **The flags:** `cl /c /AM /G2s /Oxs /Zp1 /W3`, that is: medium model, 286 code, no stack
-  checks, optimised for size. Found by compiling the first functions until they matched
-  (`decomp/match/first.c`).
+- **The flags:** `cl /c /AM /G3s /Oxr /Zp1 /W3`, for the engine and the game alike: medium
+  model, 386 code (both use 32-bit moves), no stack checks, full optimisation with inline
+  returns turned off (`/Or`: every return jumps to one epilogue). Found by compiling the first
+  functions until they matched.
 - No Windows prolog (`inc bp` / `push ds`), even in the window and dialog procedures, so no
   `/Gw` or `/GA`.
 - Three segments: 1 (code, 0xBF38 bytes) the WAP engine, 2 (code, 0xA96F) the game
@@ -67,6 +68,28 @@ MSVC_DIR=~/vc152/iso python decomp/tools/match.py cmp decomp/match/first.c
 
 `MSVC_DIR` is the folder holding `MSVC15\BIN` (the CD's files, copied or extracted; nothing has
 to be installed). It needs `dosbox` and `pip install capstone`.
+
+The files
+---------
+
+`decomp/match/` has one C file for each file in `src/wap` and `src/game`, with the functions
+that have been written so far in the original's order, each after a comment with its address.
+`STATUS.md` there lists which match (`python decomp/tools/match.py all`).
+
+- `wap16.h`: the engine's records with the original's layout, generated from the offset
+  comments in `src/wap/wap.h` by `decomp/tools/gen_mm16.py`, with each record's size checked.
+- `mm16.h`: every function's prototype and the game's globals in 16-bit types (generated the
+  same way from `wap.h`, `game.h` and `data.h`).
+
+What has been learnt about the source's shape (each found by trying until a function matched):
+
+- Locals are set where they are first needed, not where they are declared: a counter set to 0
+  at its declaration and one set after the early returns compile differently
+  (`WAP_SpawnRoomObjects`).
+- Two locals set one after the other to constants become one 32-bit move: keep them together.
+- `--x` inside a condition (`if (w == NULL || --type >= 0xff)`) rather than `x - 1` twice
+  (`WAP_SetObjectProc`).
+- `/* 2:1234 */` may be followed by other comments before the function; `match.py` skips them.
 
 Comparing whole executables
 ---------------------------

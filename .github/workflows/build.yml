@@ -113,3 +113,5 @@ jobs:
         run: python -m py_compile decomp/tools/*.py tools/*.py
       - name: The save states' list of the game's variables matches data.c
         run: python tools/gen_state_vars.py --check
+      - name: The matching build's 16-bit headers match wap.h, game.h and data.h
+        run: python decomp/tools/gen_mm16.py --check
