@@ -302,6 +302,111 @@ BOOL WAP_InitRooms(WAP FAR *w, int arg)
     return TRUE;
 }
 
+/* 1:8314 */
+unsigned WAP_LoadRooms(WAP FAR *w, LPCSTR path)
+{
+    HFILE f;
+    HGLOBAL hbuf;
+    RMPHEAD FAR *head;
+    RMPROOM FAR *rec;
+    unsigned i, n, size;
+    long ofs;
+
+    f = _lopen(path, OF_READ);
+    if (f == HFILE_ERROR)
+        goto fail;
+    n = 0x1818;
+    hbuf = GlobalAlloc(GMEM_FIXED, n);
+    if (hbuf == 0)
+        goto fail;
+    head = (RMPHEAD FAR *)GlobalLock(hbuf);
+    if (head == NULL) {
+        GlobalFree(hbuf);
+        goto fail;
+    }
+    if (_lread(f, head, n) != n)
+        goto fail;
+    w->room_count = 0;
+    w->room = 0;
+    w->tile_height = head->tile_height;
+    w->tile_width = head->tile_width;
+    w->map_rows = head->map_rows;
+    w->map_cols = head->map_cols;
+    w->map_left = head->map_left;
+    w->map_top = head->map_top;
+    for (i = 0; i < 256; i++)
+        w->tiles[i] = head->tiles[i];
+    GlobalUnlock(hbuf);
+    GlobalFree(hbuf);
+
+    n = 0x3500;
+    hbuf = GlobalAlloc(GMEM_FIXED, n);
+    if (hbuf == 0)
+        goto fail;
+    rec = (RMPROOM FAR *)GlobalLock(hbuf);
+    if (rec == NULL) {
+        GlobalUnlock(hbuf);
+        goto fail;
+    }
+    if (_lread(f, rec, n) != n)
+        goto fail;
+    size = w->map_rows * w->map_cols * 2;
+    for (i = 0; i < 256; i++) {
+        if (rec[i].index == -1) {
+            w->rooms[i].index = -1;
+            continue;
+        }
+        w->rooms[i].index = i;
+        w->room_count++;
+        w->rooms[i].tile_image = rec[i].tile_image;
+        w->rooms[i].room_up = rec[i].room_up;
+        w->rooms[i].room_down = rec[i].room_down;
+        w->rooms[i].room_right = rec[i].room_right;
+        w->rooms[i].room_left = rec[i].room_left;
+        w->rooms[i].under_room = rec[i].under_room;
+        w->rooms[i].object_count = rec[i].object_count;
+        _llseek(f, rec[i].map_ofs, 0);
+        if (w->rooms[i].tile_map_mem != 0) {
+            GlobalUnlock(w->rooms[i].tile_map_mem);
+            if (GlobalFree(w->rooms[i].tile_map_mem) != 0)
+                w->rooms[i].tile_map_mem = 0;
+        }
+        w->rooms[i].tile_map_mem = GlobalAlloc(GMEM_FIXED, size);
+        if (w->rooms[i].tile_map_mem == 0)
+            goto fail;
+        w->rooms[i].tile_map = (unsigned FAR *)GlobalLock(w->rooms[i].tile_map_mem);
+        if (_lread(f, w->rooms[i].tile_map, size) != size)
+            goto fail;
+        if (w->rooms[i].object_count != 0) {
+            ofs = rec[i].obj_ofs;
+            if (ofs == 0)
+                goto fail;
+            _llseek(f, ofs, 0);
+            n = w->rooms[i].object_count * 0x66;
+            if (w->rooms[i].objects_mem != 0) {
+                GlobalUnlock(w->rooms[i].objects_mem);
+                if (GlobalFree(w->rooms[i].objects_mem) != 0)
+                    w->rooms[i].objects_mem = 0;
+            }
+            w->rooms[i].objects_mem = GlobalAlloc(GMEM_FIXED, n);
+            if (w->rooms[i].objects_mem == 0)
+                goto fail;
+            w->rooms[i].objects = (WAPOBJ FAR *)GlobalLock(w->rooms[i].objects_mem);
+            if (_lread(f, w->rooms[i].objects, n) != n)
+                goto fail;
+        }
+    }
+    GlobalUnlock(hbuf);
+    GlobalFree(hbuf);
+    _lclose(f);
+    return w->room_count;
+
+fail:
+    if (f != HFILE_ERROR)
+        _lclose(f);
+    return 0;
+}
+
 /* 1:86d6 */
 BOOL WAP_SetObjectProc(WAP FAR *w, SPRITEPROC proc, unsigned type)
 {
