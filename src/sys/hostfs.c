@@ -2,6 +2,7 @@
 #include "hostfs.h"
 
 #include <SDL.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -20,9 +21,12 @@ static wchar_t *wide(const char *s)
 FILE *hostfs_fopen(const char *path, const char *mode)
 {
     wchar_t *wp = wide(path), *wm = wide(mode);
+    errno = 0;
     FILE *f = wp && wm ? _wfopen(wp, wm) : NULL;
+    int e = wp && wm ? errno : EILSEQ;      /* the name could not be converted */
     SDL_free(wp);
     SDL_free(wm);
+    errno = e;                              /* for the caller's message */
     return f;
 }
 

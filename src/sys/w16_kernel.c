@@ -3,6 +3,7 @@
 #include "w16_int.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -342,7 +343,7 @@ HFILE _lopen(LPCSTR path, int mode)
     resolve(path, (mode & 3) != OF_READ, full, sizeof full);
     FILE *f = hostfs_fopen(full, m);
     if (!f)
-        plat_log("cannot open %s (as %s)", path, full);
+        plat_log("cannot open %s (as %s): %s", path, full, strerror(errno));
     return file_slot(f);
 }
 
@@ -367,7 +368,15 @@ HFILE _lclose(HFILE h)
 UINT _lread(HFILE h, void *buf, UINT bytes)
 {
     FILE *f = file_of(h);
-    return f ? (UINT)fread(buf, 1, bytes, f) : (UINT)HFILE_ERROR;
+    if (!f) {
+        plat_log("read from file %d, which is not open", (int)h);
+        return (UINT)HFILE_ERROR;
+    }
+    UINT n = (UINT)fread(buf, 1, bytes, f);
+    if (n != bytes)
+        plat_log("read from file %d: %u of %u bytes%s", (int)h, n, bytes,
+                 ferror(f) ? " (an error)" : " (its end)");
+    return n;
 }
 
 UINT _lwrite(HFILE h, const void *buf, UINT bytes)

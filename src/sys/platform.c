@@ -9,6 +9,7 @@
 #include "state.h"
 
 #include <SDL.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,9 +54,14 @@ void plat_log(const char *fmt, ...)
         vfprintf(log_file, fmt, ap);
         fputc('\n', log_file);
         fflush(log_file);
+    } else {
+        vfprintf(stderr, fmt, ap);          /* no log file: it goes to the error output */
+        fputc('\n', stderr);
+        fflush(stderr);
     }
     va_end(ap);
 #ifndef NDEBUG
+    if (log_file)
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
@@ -1649,6 +1655,8 @@ int main(int argc, char **argv)
     char logpath[1100];
     snprintf(logpath, sizeof logpath, "%s%cmicroman.log", sdir, PATH_SEP);
     log_file = hostfs_fopen(logpath, "w");
+    if (!log_file)
+        plat_log("cannot write the log %s: %s", logpath, strerror(errno));
     plat_log("MicroMan port %s, SDL %d.%d.%d, %s", PORT_VERSION, SDL_MAJOR_VERSION,
              SDL_MINOR_VERSION, SDL_PATCHLEVEL, SDL_GetPlatform());
     plat_log("game files: %s; saves: %s", gdir, sdir);
