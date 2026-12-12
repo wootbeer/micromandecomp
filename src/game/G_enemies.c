@@ -1,32 +1,12 @@
-/* G_enemies.c: MicroMan's enemies, shots and bosses, and WinMain: 2:0000 to 2:3698 of MICRO1.EXE.
+/* G_enemies.c: 2:0000 to 2:3698 of MICRO1.EXE: the enemies', shots' and bosses' behaviours, then
+ * WinMain and the window set-up.
  *
- * The first part is the behaviour procedures of the game's sprites: each is called once a frame with
- * its sprite (WAPSPRITE.fa2 holds the current one) and returns 1. A procedure first sees its sprite
- * with f70 == 1 (just created) and sets it up. Then come WinMain, the window class and the
- * instance set-up.
- *
- * Sprite fields used here (offset names until they are understood):
- *   f04, f06   x, y (the view is 512 x 320; a sprite off it by 10 pixels is removed)
- *   f0a        a saved y
- *   f0c, f0e   image, frame
- *   f10, f12   width, height
- *   f16        a delay
- *   f1c        flags: bit 0 remove the sprite, bit 4 hit (no more hits), bit 2 ...
- *   f1e        flags: bit 0 drawn unclipped, bit 1 flipped top to bottom, bit 2 flipped left
- *              to right (facing right), bit 5 not drawn
- *   f2a, f2c, f2e  counters; f2e is often an index into a movement table ended by 0xDCBA
- *   f56        direction as on the keypad: 4 left, 6 right, 7 9 1 3 diagonals
- *   f6a        hit state: 1 normal, 2, 3 dying
- *   f70        state: 1 new, others per procedure
- *   fa2, fa6   the current behaviour procedure and the one to go back to
- *   faa, fb2   procedures called when touched and when shot
- */
+ * A behaviour is called once a frame with its sprite and returns 1. It first sees its sprite with
+ * state 1 (just made) and sets it up. The view is 512 x 320; things more than 10 pixels off it are
+ * removed (flags |= 1). */
 #include "game.h"
 
-#include <string.h>
-
-
-/* 2:0000: walks back and forth between f22 and f24 (frames 1 to 8), with two hit boxes */
+/* 2:0000: walks back and forth between f22 and f24 (frames 1 to 8) */
 int WalkerProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -241,7 +221,7 @@ int ShotVectorProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:043e: touched: the first time a puff at (f52, f54) and a pause; the next time back to normal */
+/* 2:043e: hurt: a puff where it was hit and a pause, then back to normal */
 int EnemyHurtProc(WAPSPRITE *spr)
 {
     WAPSPRITE *puff;
@@ -262,7 +242,7 @@ int EnemyHurtProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:04bc: a puff at (f52, f54), then straight back to the normal procedure, which runs now */
+/* 2:04bc: a boss hurt: a puff where it was hit, then its normal behaviour runs at once */
 int BossHurtProc(WAPSPRITE *spr)
 {
     WAPSPRITE *puff;
@@ -326,7 +306,7 @@ int SmallPuffProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:0608: shot: puffs all over it for 50 frames, then it falls off the screen */
+/* 2:0608: killed: puffs all over it for 50 frames, then it falls off the screen */
 int EnemyDieProc(WAPSPRITE *spr)
 {
     int16_t x, y;
@@ -375,8 +355,8 @@ int EnemyDieProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:0740: shot (a big one): puffs for 55 frames, falls, then at the bottom flashes colour 15 and
- * keeps puffing at the right of the screen for a while */
+/* 2:0740: a boss killed: puffs for 55 frames and falls, then changes tiles in column 15 while
+ * puffing at the right of the screen */
 int BossDieProc(WAPSPRITE *spr)
 {
     int16_t x, y;
@@ -456,8 +436,8 @@ int BossDieProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:0990: shot: two puffs, falls off the screen, then comes back from the left at the height it
- * was hit */
+/* 2:0990: a flyer killed: two puffs, falls off the screen, then comes back from the left at the
+ * height it was hit */
 int FlyerDieProc(WAPSPRITE *spr)
 {
     int16_t x, y, n;
@@ -513,7 +493,7 @@ int FlyerDieProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* |a - b| as the original computed it: 16-bit, compared unsigned */
+/* |a - b| in 16 bits, compared unsigned as in the original */
 static uint16_t dist16(int16_t a, int16_t b)
 {
     int16_t d = (int16_t)(a - b);
@@ -550,6 +530,7 @@ int FloorGunnerProc(WAPSPRITE *spr)
         n = spr->step++;
         if ((uint16_t)spr->f2a < n) {
             spr->state = 0x11;
+            spr->counter2 = 0;          /* counts the shots of the burst */
         } else if (spr->x > g_player->x) {
             spr->facing = 4;
             spr->draw_flags &= ~4;
@@ -702,8 +683,8 @@ int OpenerAimProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:10d8: walks between f26 and f28; when level with the player turns to face them, walks closer and
- * fires bobbing shots (2:0336) */
+/* 2:10d8: walks between f26 and f28; when level with the player turns to them, walks closer and
+ * fires bobbing shots */
 int PatrolShooterProc(WAPSPRITE *spr)
 {
     WAPSPRITE *shot;
@@ -790,7 +771,7 @@ int PatrolShooterProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:1352: like 2:10d8 but with speed f08 (2), wanders back and forth near the player at random */
+/* 2:1352: like 2:10d8 at speed 2 (f08), wandering back and forth near the player at random */
 int WanderShooterProc(WAPSPRITE *spr)
 {
     WAPSPRITE *shot;
@@ -900,8 +881,8 @@ int FlyerProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:16d0: a homing missile: steers towards the sprite at f9a (the player) for f36 frames, then
- * flies on straight; turns into a puff when it stops right on its target */
+/* 2:16d0: a homing missile: steers towards its target for `timer` frames, then flies on straight.
+ * Turns into a puff when it stops on its target. */
 int HomingMissileProc(WAPSPRITE *spr)
 {
     int16_t vx, vy, dx, dy;
@@ -1004,7 +985,7 @@ int HomingMissileProc(WAPSPRITE *spr)
 }
 
 /* 2:1954: a boss that jumps between the heights f22 and f24, walks between f26 and f28 and fires
- * homing missiles (2:16d0) at the player */
+ * homing missiles at the player */
 int JumpBossProc(WAPSPRITE *spr)
 {
     int16_t v;
@@ -1106,8 +1087,8 @@ int JumpBossProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:1c50: stands, now and then steps (frame 6) or ducks (frames 3, 4), and throws arcing shots
- * (2:0230) when f70 is set to 0x14 */
+/* 2:1c50: stands, now and then steps (frame 6) or ducks (frames 3, 4). Throws arcing shots in
+ * state 0x14, which nothing sets */
 int ThrowerProc(WAPSPRITE *spr)
 {
     uint16_t f;
@@ -1214,7 +1195,7 @@ int FastWalkerProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* fires a ShotStraightProc shot from (x, y) in direction dir: used by 2:1f0e and 2:24e2 */
+/* fires a ShotStraightProc shot from (x, y) in direction dir (2:1f0e, 2:24e2) */
 static void fire_shot(int16_t x, int16_t y, uint16_t dir)
 {
     WAPSPRITE *shot = WAP_AddSprite(g_wap, ShotStraightProc, 1, 5);
@@ -1270,8 +1251,8 @@ int OpenerDiagProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:2126: a magnet: while the player is level with it (within 25 pixels in y), drags the
- * player towards it along x, faster the closer the player is; rests when f32 runs out */
+/* 2:2126: a magnet: while the player is within 25 pixels of its height, pulls the player towards
+ * it, faster the closer; rests when counter1 runs out */
 int MagnetProc(WAPSPRITE *spr)
 {
     int16_t pull, dx;
@@ -1316,8 +1297,7 @@ int MagnetProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* fires two homing missiles (HomingMissileProc) at the player from either side of spr: used by
- * 2:2240 and 2:2b2e */
+/* fires two homing missiles at the player from either side of spr (2:2240, 2:2b2e) */
 static void fire_missile_pair(WAPSPRITE *spr)
 {
     WAPSPRITE *missile;
@@ -1346,8 +1326,8 @@ static void fire_missile_pair(WAPSPRITE *spr)
     }
 }
 
-/* 2:2240: flies in (direction f56) to the coordinate f22, waits f2a frames, fires two homing
- * missiles, waits f2c frames, then flies off in direction f5c and is removed */
+/* 2:2240: flies in (direction dir) to the coordinate f22, waits f2a frames, fires two homing
+ * missiles, waits f2c frames, then flies off (direction facing) and is removed */
 int FlyInShooterProc(WAPSPRITE *spr)
 {
     switch (spr->state) {
@@ -1404,7 +1384,7 @@ int FlyInShooterProc(WAPSPRITE *spr)
             spr->state = 0xe;
         break;
     case 0xe:
-        /* note: these set f1c to 1 (=) where other procedures or 1 into it (|=) */
+        /* flags = 1, where the others do flags |= 1 */
         if (spr->facing == 2) {
             spr->y += 2;
             if (spr->y > 0x160)
@@ -1435,9 +1415,9 @@ int FlyInShooterProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:24e2: hangs from the ceiling (or stands on the floor when f1e bit 1 is set), stretches out
- * along the tables g_stretchSteps (y steps) and g_stretchDelays (frame delays), fires two diagonal shots, and
- * draws back. Its clip rectangle fba..fc0 is cut at f22 */
+/* 2:24e2: hangs from the ceiling (or stands on the floor with draw_flags 2), stretches out by
+ * g_stretchSteps and g_stretchDelays, fires two diagonal shots and draws back. Its clip rectangle
+ * is cut at f22. */
 int StretcherProc(WAPSPRITE *spr)
 {
     int16_t dy;
@@ -1475,7 +1455,7 @@ int StretcherProc(WAPSPRITE *spr)
         if (spr->frame == 1)
             spr->step++;
         if (g_stretchSteps[spr->step] == TBL_END) {
-            Rand_Range(10, 30);    /* result unused: the compiler dropped a dead store to f16 */
+            Rand_Range(10, 30);    /* result unused: the original's store to wait was dead */
             spr->state = 0x11;
         }
         break;
@@ -1519,8 +1499,8 @@ int StretcherProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* aims a shot fired from coordinate from at coordinate to: a speed of 4 to 7 the farther
- * away to is, or none (keep is returned) within 25 pixels. Used by 2:276e on x and y */
+/* the speed of a shot from `from` aimed at `to`: 4 to 7 the farther away, or `keep` within 25
+ * pixels (2:276e, for x and y) */
 static int16_t aim_speed(int16_t from, int16_t to, int16_t keep)
 {
     int16_t v = keep;
@@ -1544,8 +1524,8 @@ static int16_t aim_speed(int16_t from, int16_t to, int16_t keep)
     return v;
 }
 
-/* 2:276e: drifts to a random point (f08, f0a), opens (frames 1 to 8), fires one ShotVectorProc
- * shot aimed at the player, closes and picks a new point */
+/* 2:276e: drifts to a random point (f08, f0a), opens (frames 1 to 8), fires one shot aimed at the
+ * player, closes and picks a new point */
 int DrifterProc(WAPSPRITE *spr)
 {
     WAPSPRITE *shot;
@@ -1587,7 +1567,7 @@ int DrifterProc(WAPSPRITE *spr)
         if (shot) {
             shot->x = spr->x;
             shot->y = spr->y;
-            /* x speed -8 (left) when the player is within 25 pixels in x: as in the original */
+            /* x speed -8 (left) when the player is within 25 pixels in x */
             shot->f58 = aim_speed(spr->x, g_player->x, -8);
             shot->f5a = aim_speed(spr->y, g_player->y, 0);
         }
@@ -1665,10 +1645,8 @@ int PatrolBossProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:2d7a: a vehicle that crosses the screen from one side to the other at speed f22. Its image
- * f0c cycles through 0x17, 0x18, 0x19 (g_vehicleImage), each with its own height and gun position
- * (f5e, f60). In the middle of the screen it may fire a homing missile. When off the screen
- * it starts again (f70 = 1) and counts one more pass in g_vehiclePasses */
+/* 2:2d7a: the demo's vehicle: crosses the screen at speed f22 as image 0x17, 0x18 or 0x19 in turn,
+ * may fire a homing missile in the middle, and counts each pass in g_vehiclePasses */
 int VehicleProc(WAPSPRITE *spr)
 {
     WAPSPRITE *missile;
@@ -1748,7 +1726,7 @@ int VehicleProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* sets up the mirror-image sprites 2:2fb0, 2:3052 and 2:30f0: an 8 x 34 body box */
+/* sets up the mirror images 2:2fb0, 2:3052 and 2:30f0 */
 static void mirror_init(WAPSPRITE *spr)
 {
     spr->box_left = 0;
@@ -1762,8 +1740,7 @@ static void mirror_init(WAPSPRITE *spr)
     spr->width = 8;
 }
 
-/* 2:2fb0: a mirror image of the player, reflected through the centre of the screen
- * (both x and y flipped) */
+/* 2:2fb0: a mirror image of the player, flipped in x and y */
 int MirrorXYProc(WAPSPRITE *spr)
 {
     uint16_t flags;
@@ -1784,7 +1761,7 @@ int MirrorXYProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:3052: a mirror image of the player, reflected left to right */
+/* 2:3052: a mirror image of the player, flipped left to right */
 int MirrorXProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -1801,7 +1778,7 @@ int MirrorXProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:30f0: a mirror image of the player, reflected top to bottom */
+/* 2:30f0: a mirror image of the player, flipped top to bottom */
 int MirrorYProc(WAPSPRITE *spr)
 {
     uint16_t flags;
@@ -1822,9 +1799,6 @@ int MirrorYProc(WAPSPRITE *spr)
     spr->draw_flags = flags;
     return 1;
 }
-
-/* menu commands used here (the MICROMANMENU resource); the same as H_wndproc.c's, move to game.h */
-
 
 /* 2:31a0 */
 int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
@@ -1886,8 +1860,8 @@ BOOL InitApplication(HINSTANCE hInstance)
     return RegisterClass(&wc);
 }
 
-/* 2:330a: InitInstance: reads the settings from the .INI file named after the program
- * (MICRO1.INI beside MICRO1.EXE), creates the main window and sets the menu's check marks */
+/* 2:330a: reads the settings from MICRO1.INI beside the EXE, creates the main window and sets the
+ * menu's check marks */
 BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 {
     int16_t i, c;
@@ -1898,8 +1872,8 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
         strcpy(g_iniPath, "micro1.ini");
     i = 0;
     if ((int16_t)strlen(g_iniPath) > 0) {
-        /* cut the name at its first '.'. The loop's other test, c != 0x5d00, is never false
-         * (c is a sign-extended char), so a name without a '.' would be searched past its end */
+        /* cut the name at its first '.'. Original bug: c != 0x5d00 is never false, so a name
+         * without a '.' is searched past its end */
         c = (int8_t)g_iniPath[0];
         while (c != 0x5d00) {
             if (c == '.') {
@@ -1921,7 +1895,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
     g_timerMs = GetPrivateProfileInt("Speed", "Timer", 45, g_iniPath);
     g_numRuns = GetPrivateProfileInt("Use", "NumRuns", 0, g_iniPath);
     g_newNumRuns = GetPrivateProfileInt("Use", "NewNumRuns", 0, g_iniPath);
-    /* the timer, in ms, kept within 10 to 10000 (unsigned compares) */
+    /* the timer, kept within 10 to 10000 ms */
     if (g_timerMs < 10)
         g_timerMs = 10;
     if (g_timerMs > 10000)

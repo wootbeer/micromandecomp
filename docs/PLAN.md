@@ -36,12 +36,17 @@ and the original behaviour stays the default.
 - settings in `micro1.ini` (the original's keys) plus the port's own section; saves in `MICRO1.GSF`,
   the same format, so saves move both ways
 
-4. Modern features
-------------------
-Full screen and any window size; gamepad with remapping; save states; rewind; frame-rate and speed
-options; screen filters (CRT, scanlines, LCD, smooth); widescreen showing more of each room where the
-room is wider than the window; cheats (the registered version had a cheat mode); portable mode;
-a log file.
+4. Modern features (done)
+-------------------------
+Full screen and any window size; keys and gamepad buttons remapped in Port Settings (`input.c`);
+save states, kept in files, and rewind (`state.c`, over the arena in `w16_kernel.c`); fast-forward
+(the Windows layer's clock); screen effects (scanlines, CRT, LCD) and a blurred picture on the sides
+of a wide screen; the original's cheat keys; saves in the user's folder when the game's is
+read-only; a log file.
+
+Not done, and why: a higher frame rate (the game moves its sprites a fixed number of pixels each
+of its 18 frames a second, and its animations are drawn for that) and widescreen showing more of a
+room (each room is one screen, exactly the window's size; there is nothing more to show).
 
 5. Platforms
 ------------
@@ -56,3 +61,4 @@ As with Operation Carnage: C that compiles with the original compiler, Microsoft
 (16-bit, `cl` 8.00c), to the same bytes as MICRO1.EXE. It needs a copy of that compiler, run in
 DOSBox. The port's C in step 2 is written to make this possible later: one file per original module,
 functions in the original order.
+See [MATCHING.md](MATCHING.md) for the set-up and `tools/ne_compare.py`.

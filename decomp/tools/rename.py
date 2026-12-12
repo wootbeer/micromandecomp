@@ -18,8 +18,6 @@ from collections import defaultdict
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))
 INCLUDES = ['-Isrc/sys', '-Isrc/wap', '-Isrc/game']
-SOURCES = sorted(glob.glob('src/wap/*.c') + glob.glob('src/game/*.c'))
-WORD_FILES = sorted(glob.glob('src/wap/*.[ch]') + glob.glob('src/game/*.[ch]'))
 
 
 def read_names(paths):
@@ -115,6 +113,8 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     dry = '--dry-run' in sys.argv
     os.chdir(ROOT)
+    sources = sorted(glob.glob('src/wap/*.c') + glob.glob('src/game/*.c'))
+    word_files = sorted(glob.glob('src/wap/*.[ch]') + glob.glob('src/game/*.[ch]'))
     fields, words = read_names(args)
     edits = {}          # (file, offset) -> (old, new)
     conflicts = []
@@ -129,7 +129,7 @@ def main():
             return
         edits[key] = (old, new)
 
-    for src in SOURCES:
+    for src in sources:
         tree = ast(src)
         decls = records(tree)
         for fid, (rec, fname, loc) in decls.items():
@@ -193,7 +193,7 @@ def main():
     nword = 0
     if words:
         pat = re.compile(r'\b(' + '|'.join(map(re.escape, sorted(words, key=len, reverse=True))) + r')\b')
-        for f in WORD_FILES + ['decomp/symbols.txt', 'decomp/tools/gendata.py']:
+        for f in word_files + ['decomp/symbols.txt', 'decomp/tools/gendata.py']:
             b = texts.get(f) or open(f, 'rb').read()
             s = b.decode('utf-8')
             s2, n = pat.subn(lambda m: words[m.group(1)], s)

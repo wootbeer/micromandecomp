@@ -1,7 +1,7 @@
-/* w16_user.c: USER and GDI for the port: windows and their messages, timers, the keyboard, device
- * contexts, palettes and 8-bit DIBs drawn on a palette screen, the way Windows 3.1 did it on a
- * 256-colour display. */
+/* w16_user.c: USER and GDI for the port: windows, messages, timers, the keyboard, DCs, palettes,
+ * and 8-bit DIBs drawn on a 256-colour palette screen as on Windows 3.1. */
 #include "w16_int.h"
+#include "state.h"
 #include "ui.h"
 
 #include <stdlib.h>
@@ -19,7 +19,6 @@ static const PALETTEENTRY static_colors[20] = {
 
 static PALETTEENTRY syspal[256];
 static int erase_pending;     /* WM_PAINT clears the client area with the class brush first */
-static int syspal_nostatic;
 static uint8_t *screen;
 static int screen_w, screen_h;
 static int screen_dirty;
@@ -104,6 +103,8 @@ static MSG queue[QSIZE];
 static int qhead, qcount;
 static int quit_posted, quit_code;
 static int close_posted;        /* the player asked to quit: WM_CLOSE went to the main window */
+static int running;             /* the game has got to its message loop */
+static int close_wanted;        /* the player asked to quit (maybe before the main window exists) */
 static int paint_pending;
 
 typedef struct {
@@ -115,6 +116,35 @@ typedef struct {
 } Timer;
 static Timer timers[8];
 static Timer gtimer;            /* MICRO1.DLL's multimedia timer */
+static uint32_t ticks_done;     /* timer messages handed to the game, for save states */
+
+/* The game's clock for timers and GetTickCount. It runs faster when fast-forwarding and stops at
+ * speed 0 (rewinding). */
+static uint32_t clock_last, clock_now, clock_frac;
+static int clock_speed = 100, clock_started;
+static uint32_t last_present;
+
+uint32_t w16_clock(void)
+{
+    uint32_t real = plat_ticks();
+    if (!clock_started) {
+        clock_started = 1;
+        clock_last = clock_now = real;
+    }
+    uint64_t t = (uint64_t)(real - clock_last) * (uint32_t)clock_speed + clock_frac;
+    clock_last = real;
+    clock_now += (uint32_t)(t / 100);
+    clock_frac = (uint32_t)(t % 100);
+    return clock_now;
+}
+
+void w16_set_speed(int percent)
+{
+    w16_clock();
+    clock_speed = percent < 0 ? 0 : percent;
+}
+
+uint32_t w16_ticks_done(void) { return ticks_done; }
 
 void w16_post(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -125,7 +155,7 @@ void w16_post(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     m->message = msg;
     m->wParam = wp;
     m->lParam = lp;
-    m->time = plat_ticks();
+    m->time = w16_clock();
     m->pt.x = m->pt.y = 0;
 }
 
@@ -139,13 +169,11 @@ static int timer_queued(HWND w, UINT id)
     return 0;
 }
 
-/* Due timers post WM_TIMER. A late timer posts one message, not one per missed tick (Windows'
- * SetTimer coalesces the same way; the multimedia timer did not, but on a machine fast enough to
- * keep up the difference never shows, and after a pause it keeps the game from racing to catch
- * up). Returns how long until the next one is due. */
+/* Due timers post WM_TIMER. A late timer posts one message, not one per missed tick, as SetTimer
+ * does. This keeps the game from racing to catch up after a pause. Returns ms until the next one. */
 static uint32_t run_timers(void)
 {
-    uint32_t now = plat_ticks(), wait = 50;
+    uint32_t now = w16_clock(), wait = 50;
     Timer *all[9];
     int n = 0;
     for (int i = 0; i < 8; i++)
@@ -176,14 +204,14 @@ UINT SetTimer(HWND w, UINT id, UINT ms, TIMERPROC proc)
     for (int i = 0; i < 8; i++) {
         if (timers[i].used && timers[i].w == w && timers[i].id == id) {
             timers[i].interval = ms ? ms : 1;
-            timers[i].next = plat_ticks() + timers[i].interval;
+            timers[i].next = w16_clock() + timers[i].interval;
             timers[i].proc = proc;
             return id;
         }
     }
     for (int i = 0; i < 8; i++) {
         if (!timers[i].used) {
-            timers[i] = (Timer){w, id, ms ? ms : 1, plat_ticks() + (ms ? ms : 1), proc, 1};
+            timers[i] = (Timer){w, id, ms ? ms : 1, w16_clock() + (ms ? ms : 1), proc, 1};
             return id;
         }
     }
@@ -202,10 +230,9 @@ BOOL KillTimer(HWND w, UINT id)
     return FALSE;
 }
 
-/* GTIMER: the period is kept within what the timer device can do (1 ms to 1000 ms here) */
+/* GTIMER: periods of 1 to 1000 ms */
 BOOL TIMER_EXIST(void) { return TRUE; }
 UINT TIMER_GETMIN(void) { return 1; }
-UINT TIMER_GETMAX(void) { return 1000; }
 BOOL TIMER_INIT(UINT ms, UINT resolution, HWND w)
 {
     (void)resolution;
@@ -213,28 +240,32 @@ BOOL TIMER_INIT(UINT ms, UINT resolution, HWND w)
         ms = 1;
     if (ms > 1000)
         ms = 1000;
-    gtimer = (Timer){w, 0, ms, plat_ticks() + ms, NULL, 1};
+    gtimer = (Timer){w, 0, ms, w16_clock() + ms, NULL, 1};
     return TRUE;
 }
 void TIMER_DONE(void) { gtimer.used = 0; }
 
-DWORD GetTickCount(void) { return plat_ticks(); }
+DWORD GetTickCount(void) { return w16_clock(); }
 
-/* The window was closed (or the system asked to quit): WM_CLOSE goes to the main window once, even
- * from a dialog's loop, as the game's WM_CLOSE frees everything and cannot run twice. */
+/* The window was closed: WM_CLOSE goes to the main window only once, as the game's WM_CLOSE frees
+ * everything and cannot run twice. */
 static void post_close(void)
 {
+    close_wanted = 1;
+    if (!running)
+        plat_exit_now();        /* still in WM_CREATE: its WM_CLOSE would free what is not there yet */
     if (main_win && !quit_posted && !close_posted) {
         close_posted = 1;
         w16_post((HWND)main_win, WM_CLOSE, 0, 0);
     }
 }
 
-/* One message, waiting for it if there is none: queued messages first, then WM_PAINT, then timers,
- * as Windows orders them. */
-static void next_message(MSG *msg)
+/* Waits for one message: queued ones first, then WM_PAINT, then timers, as Windows orders them. */
+static void next_message(MSG *msg, int top)
 {
     for (;;) {
+        if (top)
+            state_safe_point();     /* save states and rewinding happen between messages */
         if (!plat_pump())
             post_close();
         w16_music_poll();
@@ -258,10 +289,15 @@ static void next_message(MSG *msg)
             msg->message = WM_PAINT;
             return;
         }
-        if (screen_dirty || ui_active()) {
+        /* when fast-forwarding, present at most every 16 ms */
+        if ((screen_dirty || ui_active()) &&
+            (clock_speed <= 100 || plat_ticks() - last_present >= 16)) {
             plat_present();
+            last_present = plat_ticks();
             screen_dirty = 0;
         }
+        if (clock_speed > 100)
+            wait = wait * 100 / (uint32_t)clock_speed;
         plat_wait(wait > 16 ? 16 : wait);
     }
 }
@@ -271,11 +307,22 @@ BOOL GetMessage(MSG *msg, HWND w, UINT first, UINT last)
     (void)w;
     (void)first;
     (void)last;
-    next_message(msg);
+    running = 1;
+    next_message(msg, 1);
     return msg->message != WM_QUIT;
 }
 
-/* for modal loops (dialogs, message boxes): handles what is waiting, without blocking */
+int w16_game_ready(void) { return running; }
+
+/* the player closed the window or the game is quitting: open dialogs end as if cancelled */
+int w16_close_wanted(void)
+{
+    if (close_wanted && !running)
+        plat_exit_now();        /* still starting: nothing to keep */
+    return close_wanted || quit_posted;
+}
+
+/* for modal loops (dialogs, message boxes): handles what is waiting without blocking */
 void w16_pump_once(void)
 {
     MSG m;
@@ -290,7 +337,7 @@ void w16_pump_once(void)
             return;
         }
     }
-    next_message(&m);
+    next_message(&m, 0);
     if (m.message == WM_QUIT) {
         quit_posted = 1;
         return;
@@ -326,15 +373,16 @@ BOOL TranslateMessage(const MSG *msg)
 
 LONG DispatchMessage(const MSG *msg)
 {
-    if (msg->message == WM_TIMER && msg->lParam) {
-        ((TIMERPROC)(intptr_t)msg->lParam)(msg->hwnd, WM_TIMER, msg->wParam, plat_ticks());
-        return 0;
-    }
     if (msg->message == WM_TIMER) {
+        ticks_done++;           /* one game tick: save states are taken between ticks */
+        if (msg->lParam) {
+            ((TIMERPROC)(intptr_t)msg->lParam)(msg->hwnd, WM_TIMER, msg->wParam, w16_clock());
+            return 0;
+        }
         for (int i = 0; i < 8; i++) {
             if (timers[i].used && timers[i].w == msg->hwnd && timers[i].id == msg->wParam &&
                 timers[i].proc) {
-                timers[i].proc(msg->hwnd, WM_TIMER, msg->wParam, plat_ticks());
+                timers[i].proc(msg->hwnd, WM_TIMER, msg->wParam, w16_clock());
                 return 0;
             }
         }
@@ -357,7 +405,6 @@ LRESULT DefWindowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(w);
         return 0;
     case WM_ERASEBKGND:
-        return 1;
     case WM_QUERYENDSESSION:
         return 1;
     }
@@ -365,8 +412,6 @@ LRESULT DefWindowProc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 /* --- windows ---------------------------------------------------------------------------------- */
-
-BOOL InitApp(HINSTANCE inst) { (void)inst; return TRUE; }
 
 BOOL RegisterClass(const WNDCLASS *wc)
 {
@@ -481,7 +526,7 @@ void InvalidateRect(HWND w, const RECT *r, BOOL erase)
         paint_pending = 1;
 }
 
-/* the system-palette index of a class's background brush ((HBRUSH)(COLOR_x + 1)), as Windows 3.1's
+/* system-palette index of a class background brush, (HBRUSH)(COLOR_x + 1), in Windows 3.1's
  * default colours */
 static int brush_index(HBRUSH b)
 {
@@ -612,8 +657,8 @@ int16_t GetAsyncKeyState(int vk)
     return r;
 }
 
-/* Accelerators: the ACCELERATOR resource, entries of flags (byte), key, command. ASCII entries
- * match WM_CHAR, VIRTKEY ones (flag 1) WM_KEYDOWN with the shift and control flags (4, 8). */
+/* ACCELERATOR resource entries are 5 bytes: flags, key, command. VIRTKEY entries (flag 1) match
+ * WM_KEYDOWN with shift (4) and control (8). The others match WM_CHAR. Flag 0x80 marks the last. */
 typedef struct {
     struct w16_object obj;
     const uint8_t *data;
@@ -690,9 +735,9 @@ HDC GetDC(HWND w)
     W16Window *win = is_window(w) ? (W16Window *)w : NULL;
     if (win && win->owndc)
         return win->owndc;
-    W16DC *dc = calloc(1, sizeof *dc);
+    W16DC *dc = w16_alloc(sizeof *dc);    /* in the arena: part of a save state */
     dc->obj.kind = K_DC;
-    dc->win = is_window(w) ? (W16Window *)w : NULL;
+    dc->win = win;
     dc->pal = &default_pal;
     dc->mapmode = MM_TEXT;
     if (win && (class_style(win->cls) & CS_OWNDC))
@@ -708,7 +753,7 @@ int ReleaseDC(HWND w, HDC h)
         return 1;               /* a window's own DC is never released */
     if (dc && dc->obj.kind == K_DC) {
         dc->obj.kind = K_NONE;
-        free(dc);
+        w16_free(dc);
         return 1;
     }
     return 0;
@@ -736,7 +781,7 @@ int GetDeviceCaps(HDC dc, int index)
     case NUMCOLORS: return 20;
     case RASTERCAPS: return RC_PALETTE | 0x0001 | 0x0008 | 0x0200 | 0x0800;
     case SIZEPALETTE: return 256;
-    case NUMRESERVED: return syspal_nostatic ? 2 : 20;
+    case NUMRESERVED: return 20;
     case COLORRES: return 18;
     }
     return 0;
@@ -778,7 +823,7 @@ static void palette_identity_map(W16Palette *p)
 
 HPALETTE CreatePalette(const LOGPALETTE *lp)
 {
-    W16Palette *p = calloc(1, sizeof *p);
+    W16Palette *p = w16_alloc(sizeof *p);
     p->obj.kind = K_PALETTE;
     p->n = lp->palNumEntries > 256 ? 256 : lp->palNumEntries;
     memcpy(p->e, lp->palPalEntry, p->n * sizeof(PALETTEENTRY));
@@ -793,7 +838,7 @@ BOOL DeleteObject(HGDIOBJ obj)
         return FALSE;
     if (o->kind == K_PALETTE) {
         o->kind = K_NONE;
-        free(o);
+        w16_free(o);
         return TRUE;
     }
     return FALSE;
@@ -821,7 +866,7 @@ UINT GetNearestPaletteIndex(HPALETTE h, DWORD rgb)
 UINT GetSystemPaletteUse(HDC dc)
 {
     (void)dc;
-    return syspal_nostatic ? SYSPAL_NOSTATIC : SYSPAL_STATIC;
+    return SYSPAL_STATIC;
 }
 
 UINT GetSystemPaletteEntries(HDC dc, UINT start, UINT count, PALETTEENTRY *out)
@@ -844,11 +889,9 @@ HPALETTE SelectPalette(HDC h, HPALETTE pal, BOOL background)
     return (HPALETTE)old;
 }
 
-/* The palette goes into the system palette as an identity palette: entry i at system index i,
- * except that entries over the 20 static colours map to the nearest static colour (unless the
- * palette is the whole 256: then the statics are taken over, as SYSPAL_NOSTATIC would). Screen
- * pixels are system indices, so this recolours what is already on the screen, as on a real
- * 256-colour display. */
+/* Entry i goes to system index i, except at the 20 static colours, which map to the nearest system
+ * colour instead. Screen pixels are system indices, so this recolours what is already on screen, as
+ * on a real 256-colour display. */
 UINT RealizePalette(HDC h)
 {
     W16DC *dc = (W16DC *)h;
@@ -857,8 +900,7 @@ UINT RealizePalette(HDC h)
     W16Palette *p = dc->pal;
     UINT changed = 0;
     for (int i = 0; i < p->n; i++) {
-        int is_static = i < 10 || i >= 246;
-        if (is_static && !syspal_nostatic) {
+        if (i < 10 || i >= 246) {
             p->map[i] = (uint8_t)nearest_index(syspal, 256, p->e[i].peRed, p->e[i].peGreen,
                                                p->e[i].peBlue);
             /* the static colour itself if it matches exactly */
@@ -877,9 +919,8 @@ UINT RealizePalette(HDC h)
     return changed;
 }
 
-/* Bottom-up 8-bit DIB scan lines [startscan, startscan + numscans) in bits; the source rectangle's
- * lower-left corner is (srcx, srcy) counted from the DIB's bottom row; DIB_PAL_COLORS: each pixel is
- * an index into bmiColors, which index the DC's palette. */
+/* bits holds DIB rows startscan to startscan + numscans - 1. (srcx, srcy) is the source's lower-left
+ * corner, counted from the DIB's bottom row. */
 int SetDIBitsToDevice(HDC h, int x, int y, int w, int hgt, int srcx, int srcy, UINT startscan,
                       UINT numscans, const void *bits, const void *info, UINT usage)
 {
@@ -929,4 +970,102 @@ void w16_user_init(void)
         default_pal.e[10 + i] = static_colors[10 + i];
     }
     palette_identity_map(&default_pal);
+}
+
+/* --- save states (state.c) --------------------------------------------------------------------
+ * The screen, the palette, the timers (as time left) and queued messages except keyboard input,
+ * which belongs to the player now. */
+
+typedef struct {
+    int32_t used;
+    uint32_t left;
+    Timer t;
+} SavedTimer;
+
+static int input_message(UINT m)
+{
+    return m == WM_KEYDOWN || m == WM_KEYUP || m == WM_CHAR || m == WM_SYSKEYDOWN || m == WM_SYSKEYUP;
+}
+
+static void save_timer(StateOut *o, const Timer *t, uint32_t now)
+{
+    SavedTimer s = {t->used, t->used ? t->next - now : 0, *t};
+    state_put(o, &s, sizeof s);
+}
+
+void w16_user_state_save(StateOut *o)
+{
+    uint32_t now = w16_clock();
+    int32_t head[4] = {screen_w, screen_h, erase_pending, paint_pending};
+    state_put(o, head, sizeof head);
+    state_put(o, syspal, sizeof syspal);
+    state_put(o, screen, (size_t)screen_w * screen_h);
+    for (int i = 0; i < 8; i++)
+        save_timer(o, &timers[i], now);
+    save_timer(o, &gtimer, now);
+    MSG keep[QSIZE];
+    int32_t n = 0;
+    for (int i = 0; i < qcount; i++) {
+        const MSG *m = &queue[(qhead + i) % QSIZE];
+        if (!input_message(m->message))
+            keep[n++] = *m;
+    }
+    state_put(o, &n, sizeof n);
+    state_put(o, keep, (size_t)n * sizeof *keep);
+}
+
+void w16_user_state_load(StateIn *in)
+{
+    int32_t head[4];
+    state_get(in, head, sizeof head);
+    if (head[0] != screen_w || head[1] != screen_h) {
+        in->bad = 1;
+        return;
+    }
+    const void *pal = state_peek(in, sizeof syspal);
+    const void *scr = state_peek(in, (size_t)screen_w * screen_h);
+    SavedTimer st[9];
+    for (int i = 0; i < 9; i++)
+        state_get(in, &st[i], sizeof st[i]);
+    int32_t n = 0;
+    state_get(in, &n, sizeof n);
+    const MSG *msgs = n >= 0 && n <= QSIZE ? state_peek(in, (size_t)n * sizeof(MSG)) : NULL;
+    if (!pal || !scr || !msgs)
+        in->bad = 1;
+    if (in->bad || in->dry)
+        return;
+    erase_pending = head[2];
+    paint_pending = head[3];
+    memcpy(syspal, pal, sizeof syspal);
+    memcpy(screen, scr, (size_t)screen_w * screen_h);
+    uint32_t now = w16_clock();
+    for (int i = 0; i < 9; i++) {
+        Timer *t = i < 8 ? &timers[i] : &gtimer;
+        *t = st[i].t;
+        t->used = st[i].used;
+        t->next = now + st[i].left;
+    }
+    /* keep the queued keys, take the other messages from the state */
+    MSG keys[QSIZE];
+    int nk = 0;
+    for (int i = 0; i < qcount; i++) {
+        const MSG *m = &queue[(qhead + i) % QSIZE];
+        if (input_message(m->message))
+            keys[nk++] = *m;
+    }
+    qhead = qcount = 0;
+    for (int i = 0; i < n && qcount < QSIZE; i++)
+        queue[qcount++] = msgs[i];
+    for (int i = 0; i < nk && qcount < QSIZE; i++)
+        queue[qcount++] = keys[i];
+    screen_dirty = 1;
+}
+
+int w16_user_object_range(int i, const void **base, size_t *size)
+{
+    if (i < 0 || i >= nwindows)
+        return 0;
+    *base = windows[i];
+    *size = sizeof *windows[i];
+    return 1;
 }

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MicroMan</string>
+    <string name="pick_short">Game files</string>
+    <string name="pick_long">Change game files</string>
 </resources>

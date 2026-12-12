@@ -2,6 +2,7 @@
 #include "hostfs.h"
 
 #include <SDL.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -20,9 +21,12 @@ static wchar_t *wide(const char *s)
 FILE *hostfs_fopen(const char *path, const char *mode)
 {
     wchar_t *wp = wide(path), *wm = wide(mode);
+    errno = 0;
     FILE *f = wp && wm ? _wfopen(wp, wm) : NULL;
+    int e = wp && wm ? errno : EILSEQ;      /* the name could not be converted */
     SDL_free(wp);
     SDL_free(wm);
+    errno = e;                              /* for the caller's message */
     return f;
 }
 
@@ -57,6 +61,15 @@ int hostfs_remove(const char *path)
     return r == 0;
 }
 
+int hostfs_rename(const char *from, const char *to)
+{
+    wchar_t *wf = wide(from), *wt = wide(to);
+    int r = wf && wt ? _wrename(wf, wt) : -1;
+    SDL_free(wf);
+    SDL_free(wt);
+    return r == 0;
+}
+
 static int make_dir(const char *path)
 {
     wchar_t *wp = wide(path);
@@ -80,7 +93,6 @@ const char *hostfs_getenv(const char *name)
 #else
 #include <dirent.h>
 #include <strings.h>
-#include <unistd.h>
 
 FILE *hostfs_fopen(const char *path, const char *mode) { return fopen(path, mode); }
 
@@ -97,6 +109,7 @@ int hostfs_is_dir(const char *path)
 }
 
 int hostfs_remove(const char *path) { return remove(path) == 0; }
+int hostfs_rename(const char *from, const char *to) { return rename(from, to) == 0; }
 
 static int make_dir(const char *path) { return mkdir(path, 0755) == 0; }
 
@@ -105,7 +118,7 @@ const char *hostfs_getenv(const char *name) { return getenv(name); }
 
 int hostfs_find(const char *dir, const char *name, char *buf, size_t size)
 {
-    /* the name as it is first, then (where case counts) any entry that differs only in case */
+    /* the exact name first, then on case-sensitive systems any entry that differs only in case */
     snprintf(buf, size, "%s%c%s", dir, HOST_SEP, name);
     if (hostfs_is_file(buf) || hostfs_is_dir(buf))
         return 1;

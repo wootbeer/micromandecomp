@@ -1,9 +1,5 @@
-/* C_sprites.c: WAP engine: images (MICRO1.IMG) and sprites.
- * MICRO1.EXE 1:3D26-1:4CD8 and 1:70C8-1:75AE.
- */
+/* C_sprites.c: WAP engine: images (MICRO1.IMG) and sprites, 1:3D26-1:4CD8 and 1:70C8-1:75AE */
 #include "wap.h"
-
-#include <string.h>
 
 /* One entry of the image directory in an IMG file (0x2E bytes, 256 of them at 0x400). */
 #pragma pack(push, 1)
@@ -61,7 +57,7 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
     if (slot == 0)
         goto fail;
     slot--;
-    if (index > 0x100)          /* original bug: allows 0x100, one past the 256 records */
+    if (index > 0x100)          /* original bug: lets 0x100 through, one past the 256 records */
         goto fail;
     if (slot > 0x100)
         goto fail;
@@ -89,8 +85,8 @@ int WAP_ReadImage(WAP *w, LPCSTR file, uint16_t index, uint16_t slot)
     _lread(f, offs, bytes);
     _lread(f, sizes, bytes);
 
-    /* free what the slot held. Original bug: the handle is cleared only when GlobalFree fails
-     * (it returns 0 on success); it is overwritten just below anyway */
+    /* free what the slot held. Original bug: the handle is cleared only when GlobalFree fails;
+     * it is overwritten just below anyway */
     if (img->frame_offset_mem) {
         GlobalUnlock(img->frame_offset_mem);
         if (GlobalFree(img->frame_offset_mem))
@@ -191,8 +187,8 @@ int WAP_LoadImage(WAP *w, LPCSTR file)
     return n;
 }
 
-/* 1:416E: the sprite block, its 7 classes in memory in the order of the arguments (class 2's
- * sprites first, then class 1's, then 3 to 7); at most 64 sprites in all */
+/* 1:416E: allocates the sprite block for the 7 classes, in the order of the arguments (class 2
+ * first, then 1, then 3 to 7); at most 64 sprites in all */
 int WAP_InitSprites(WAP *w, uint16_t n2, uint16_t n1, uint16_t n3, uint16_t n4, uint16_t n5,
                     uint16_t n6, uint16_t n7, int16_t f85ca)
 {
@@ -228,13 +224,13 @@ int WAP_InitSprites(WAP *w, uint16_t n2, uint16_t n1, uint16_t n3, uint16_t n4, 
 
     block = w->sprite_block;
     w->sprites = block;
-    w->class2_sprites = block;                                       /* class 2 */
-    w->class1_sprites = block + n2;                                  /* class 1 */
-    w->class3_sprites = block + (uint16_t)(n1 + n2);                 /* class 3 */
-    w->class4_sprites = block + (uint16_t)(n3 + n1 + n2);            /* class 4 */
-    w->class5_sprites = block + (uint16_t)(n4 + n3 + n1 + n2);       /* class 5 */
-    w->class6_sprites = block + (uint16_t)(n5 + n4 + n3 + n1 + n2);  /* class 6 */
-    w->class7_sprites = block + (uint16_t)(n6 + n5 + n4 + n3 + n1 + n2); /* class 7 */
+    w->class2_sprites = block;
+    w->class1_sprites = block + n2;
+    w->class3_sprites = block + (uint16_t)(n1 + n2);
+    w->class4_sprites = block + (uint16_t)(n3 + n1 + n2);
+    w->class5_sprites = block + (uint16_t)(n4 + n3 + n1 + n2);
+    w->class6_sprites = block + (uint16_t)(n5 + n4 + n3 + n1 + n2);
+    w->class7_sprites = block + (uint16_t)(n6 + n5 + n4 + n3 + n1 + n2);
     return 1;
 }
 
@@ -267,8 +263,7 @@ WAPSPRITE *WAP_AddSprite(WAP *w, SPRITEPROC proc, int16_t f02, int16_t cls)
         return NULL;
     if (*used < 0)
         *used = 0;
-    /* original: the class count is never increased here (only decreased when a sprite goes), so
-     * this test never stops anything */
+    /* original bug: the class count is never increased, so this test never stops anything */
     if ((uint16_t)*used >= size)
         return NULL;
     if (size == 0)
@@ -376,7 +371,7 @@ WAPSPRITE *WAP_RandomSprite(WAP *w, int16_t key)
 
     if (key != 666)
         return NULL;
-    /* original: divides by zero if class 3 has no room */
+    /* original bug: divides by zero when class 3 has no slots */
     r = (int16_t)(ms_rand() % (int16_t)w->class3_size);
     dir = ms_rand() % 101 > 50 ? 1 : -1;
     tries = 0;
@@ -437,8 +432,8 @@ int WAP_DrawSprites(WAP *w)
     return n;
 }
 
-/* 1:49E4: draws a sprite's frame (RLE8, centred on f04, f06) onto page 1, without clipping: a sprite
- * not wholly inside the view is not drawn. Records the rectangle drawn in the sprite. */
+/* 1:49E4: draws a sprite's RLE8 frame, centred on (x, y), onto page 1 without clipping: a sprite
+ * not wholly inside the view is not drawn. Records the rectangle drawn. */
 int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
 {
     WAPIMAGE *img;
@@ -464,7 +459,7 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
     if (w->height < bottom)
         return 0;
 
-    spr->drawn_row = w->height - ht - top;     /* the first scan line, counted from the bottom */
+    spr->drawn_row = w->height - ht - top;
     spr->drawn.left = left;
     spr->drawn.top = top;
     spr->drawn.right = left + wd - 1;
@@ -483,7 +478,7 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
     src = img->data + img->frame_offset[frame];
     row = bottom - 1;
     rowp = &w->row_offset[row];
-    while (row >= top) {        /* unsigned, as the original: relies on the end-of-picture code */
+    while (row >= top) {        /* unsigned: relies on the end-of-picture code to stop */
         count = *src++;
         code = *src++;
         if (count != 0) {                       /* a run of one colour */
@@ -508,9 +503,9 @@ int WAP_DrawSpriteNoClip(WAP *w, WAPSPRITE *spr)
     return 1;
 }
 
-/* 1:70C8: puts the sprites on the screen. For each sprite, the rectangle it was drawn in last time
- * and the one it is in now are copied from page 1 to the window (as one if they are close), then
- * page 1 is cleaned under it from page 2 (the background). Sprites marked to go (f1c & 1) are freed. */
+/* 1:70C8: puts the sprites on the screen. For each sprite, last frame's rectangle and this one's
+ * are copied from page 1 to the window (as one if they are close), then page 1 is restored under
+ * it from page 2. Sprites marked to go (flags & 1) are freed. */
 int WAP_ShowSprites(WAP *w)
 {
     int16_t vx = w->view.left, vy = w->view.top;

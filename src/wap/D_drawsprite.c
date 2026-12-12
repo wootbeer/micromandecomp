@@ -1,16 +1,7 @@
-/* D_drawsprite.c: 1:4CD8, drawing an RLE-compressed sprite into the back page.
+/* D_drawsprite.c: WAP engine, 1:4CD8: drawing a sprite's RLE8 frame onto page 1, clipped.
  *
- * The sprite's frame is a run-length coded 8-bit bitmap in the Windows BI_RLE8 format, as stored in
- * MICRO1.IMG: pairs of bytes, (count, colour) for a run of one colour, or (0, code) for an escape:
- * 0 end of line, 1 end of bitmap, 2 a move (dx, dy), 3..255 that many literal pixels, padded to an
- * even number of bytes. The rows go bottom-up, like the DIB itself. Colour 0 runs are not skipped:
- * transparency comes from moves and short lines in the encoding.
- *
- * The original has the decoder written out four times, once per orientation (as drawn, upside down,
- * mirrored, both). They are the same code with the direction of x and of the rows changed, checked
- * instruction by instruction, so here they are one decoder with a direction for each. The quirks of
- * the original are kept and pointed out where they are.
- */
+ * The frames are BI_RLE8 as in B_drawpat.c. The original has the decoder written out four times,
+ * once per orientation; they differ only in the x and row directions, so here they are one. */
 #include "wap.h"
 
 /* the four copies of the decoder in the original */
@@ -21,9 +12,7 @@ enum {
     RLE_BOTH        /* 1:57A1: both */
 };
 
-/* Skip one coded line (up to its end-of-line escape) without drawing: the rows below (or above)
- * the clip rectangle. Moves are skipped whole, their dy is not followed. Returns 0 at the
- * end-of-bitmap escape. (1:4EA5 and its copies) */
+/* 1:4EA5 and its copies: skips one coded row without drawing; returns 0 at the end of the bitmap */
 static int skip_line(const uint8_t **psrc)
 {
     const uint8_t *src = *psrc;
@@ -49,14 +38,10 @@ static int skip_line(const uint8_t **psrc)
     return 1;
 }
 
-/* Draw the coded rows from row `row` on, `rowstep` -1 (up) or +1 (down), until the row passes
- * `rowlimit`, starting each line at x `xstart` and going `dir` -1 or +1 along it, clipped to the
- * sprite's clip rectangle. Returns 1 (the value the original returns for a drawn sprite).
- *
- * pos is the offset of the next pixel in the page; near and far are the offsets of the clip
- * rectangle's edges on this line in the direction of drawing (left and right when drawing left to
- * right, the other way round when mirrored). dnear(pos) < 0 is before the near edge, dfar(pos) > 0
- * past the far one. */
+/* Draws the rows from `row`, stepping `rowstep` (-1 up, +1 down) until past `rowlimit`, each
+ * from x `xstart` in direction `dir` (-1 or +1), clipped. Returns 1.
+ * near and far are the clip edges in the drawing direction: DNEAR(pos) < 0 is before the near
+ * edge, DFAR(pos) > 0 past the far one. */
 static int16_t draw_rows(WAP *w, WAPSPRITE *spr, const uint8_t *src, int16_t row, int16_t rowlimit,
                          int rowstep, int16_t xstart, int dir)
 {
@@ -120,15 +105,15 @@ check:
                 src += -DNEAR(pos);
                 pos = near;
                 if (DFAR(pos) + n1 > 1) {
-                    /* and out past the far edge too (a sprite wider than its clip rectangle) */
+                    /* and out past the far edge too */
                     uint8_t m = (uint8_t)(1 - DFAR(pos));
                     uint8_t i;
                     for (i = 0; i < m; i++) {
                         page[pos] = *src++;
                         pos += dir;
                     }
-                    /* BUG (original): steps over n0 - m source bytes where n1 - m are left, so
-                     * the rest of the line is read from too far on, by the pixels skipped above. */
+                    /* original bug: skips n0 - m source bytes where n1 - m are left, so the rest
+                     * of the row is read from too far on */
                     src += (int16_t)(n0 - m);
                 } else {
                     uint8_t i;
@@ -222,15 +207,11 @@ end_of_line:
 #undef DFAR
 }
 
-/* 1:4cd8 */
-/* Draw sprite spr, whose image is RLE-coded, into the back page (w->f2f40), clipped to the sprite's
- * clip rectangle (fba..fc0, the whole view when fba is -1). The sprite's x, y (f04, f06) is the
- * centre of the frame. The rectangle actually drawn goes in fd4..fe0 (fd4 -1: off its clip
- * rectangle). The frame (f0e) picks the orientation as well: frames past the image's count are
- * the mirrored copies, then the upside-down ones, then both. Flags (f1e): 2 upside down, 4
- * mirrored, 2|4 or 8 both; 0x80 blinking: drawn every other call (0x100 is the phase).
- * Returns 1 when the sprite was considered (drawn, or off its rectangle), 0 when there is nothing
- * to draw. */
+/* 1:4cd8: draws a sprite's frame onto page 1, centred on (x, y), clipped to its clip rectangle
+ * (the whole view when clip_left is -1), and records the rectangle drawn (drawn_left -1: none).
+ * Frames past the image's count are mirrored, then upside down, then both. draw_flags: 2 upside
+ * down, 4 mirrored, 2|4 or 8 both, 0x80 blinking (drawn every other call; 0x100 is the phase).
+ * Returns 0 when there is nothing to draw, else 1. */
 int16_t WAP_DrawSprite(WAP *w, WAPSPRITE *spr)
 {
     WAPIMAGE *img;
@@ -346,7 +327,7 @@ int16_t WAP_DrawSprite(WAP *w, WAPSPRITE *spr)
     spr->drawn_width = spr->drawn_right - spr->drawn_left + 1;
     spr->drawn_height = spr->drawn_bottom - spr->drawn_top + 1;
     spr->drawn_ofs = (int32_t)w->row_offset[spr->drawn_top] + spr->drawn_left;
-    spr->drawn_row = w->height - spr->drawn_height - ytop;  /* its first row counted from the bottom of the page */
+    spr->drawn_row = w->height - spr->drawn_height - ytop;
 
     switch (variant) {
     case RLE_ASIS:

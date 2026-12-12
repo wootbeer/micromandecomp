@@ -1,63 +1,12 @@
-/* F_tiles.c: WAP engine, 1:92F2 to 1:BF38 of MICRO1.EXE: moving in a room against its tiles, the
- * palette, and the game's save-slot and music code at the end of the segment.
- *
- * Moving a sprite through the room's tiles (walls, floors, ladders, platforms), the palette
- * (WAP_InitPal, loading MICRO1.IMG's palette, the identity palette and the colour remaps), the saved
- * games file MICRO1.GSF with its two dialogs, and the MCI music. See docs/fields/F.md for the fields
- * and the GSF format.
- */
+/* F_tiles.c: WAP engine, 1:92F2 to 1:BF38 of MICRO1.EXE: moving a sprite through the room's
+ * tiles, the palette, the saved games file MICRO1.GSF with its dialogs, and the MCI music.
+ * docs/fields/F.md has the GSF format and notes. */
 #include "game.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+/* --- helpers for code the original repeats inline ------------------------------------------- */
 
-
-/* the functions of this file, in order */
-int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y);
-BOOL WAP_LadderAt(WAP *w, int16_t x, int16_t y, int16_t *outx);
-BOOL WAP_OnFloor(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy);
-uint16_t WAP_GetTile(WAP *w, int16_t tx, int16_t ty);
-BOOL WAP_SetTile(WAP *w, int16_t tx, int16_t ty, uint16_t value);
-BOOL WAP_DrawUnderTile(WAP *w, int16_t tx, int16_t ty);
-void WAP_TileRect(WAP *w, int16_t x, int16_t y, const RECT *tilerect, RECT *out);
-BOOL WAP_HitWallRight(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outx);
-BOOL WAP_HitWallLeft(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outx);
-BOOL WAP_HitCeiling(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy);
-BOOL WAP_ClimbUp(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy);
-BOOL WAP_ClimbDown(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy);
-BOOL WAP_OnPlatform(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy);
-BOOL WAP_InitPal(WAP *w, int16_t arg);
-BOOL WAP_LoadPal(WAP *w, LPCSTR path);
-BOOL WAP_RealizePal(WAP *w);
-BOOL WAP_RestorePal(WAP *w);
-BOOL WAP_Remap16(WAP *w);
-BOOL WAP_IdentityPal(WAP *w);
-BOOL WAP_RemapImages(WAP *w);
-BOOL WAP_RemapPage(WAP *w, int16_t page);
-BOOL WAP_RemapPages(WAP *w);
-BOOL Save_CreateFile(const char *name);
-BOOL Save_ReadFile(const char *name);
-BOOL Save_WriteFile(const char *name);
-int16_t Save_AskSaveSlot(HWND hwnd, HINSTANCE inst);
-int16_t Save_AskRestoreSlot(HWND hwnd, HINSTANCE inst);
-BOOL DlgSaveGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam);
-BOOL DlgRestoreGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam);
-BOOL Save_StoreSlot(int16_t slot);
-BOOL Save_LoadSlot(int16_t slot);
-void Music_Init(HINSTANCE inst, HWND hwnd);
-void Music_Done(void);
-void Music_Play(const char *file);
-void Music_Stop(void);
-void Music_Replay(void);
-void Music_Pause(void);
-void Music_Resume(void);
-
-/* --- helpers for code the original repeats inline -------------------------------------------- */
-
-/* The tile record under the view pixel (x, y): the point is clamped into the view (signed
- * compares), then the current room's map gives the tile number v (1-based) and the record is
- * f4fca[v - 1]. A map entry of 0 reads the 0x18 bytes before f4fca, as the original does. */
+/* the tile record under the view pixel (x, y), clamped into the view. Original bug: a map entry
+ * of 0 reads tiles[-1] (WAP_LadderAt alone checks it) */
 static WAPTILE *tile_at(WAP *w, int16_t x, int16_t y)
 {
     uint16_t idx;
@@ -79,9 +28,7 @@ static WAPTILE *tile_at(WAP *w, int16_t x, int16_t y)
 /* (x, y) inside r, edges included */
 #define IN_RECT(r, x, y) ((r).left <= (x) && (r).right >= (x) && (r).top <= (y) && (r).bottom >= (y))
 
-/* An RLE8 bitmap's pixels go through the colour remap table, in place: a count byte and a colour
- * (a run), or 0 and an escape: 0 end of line, 1 end of bitmap, 2 delta (2 bytes follow), n >= 3
- * n literal pixels padded to a word. */
+/* puts an RLE8 bitmap's colours through the remap table, in place */
 static void remap_rle8(const uint8_t *remap, uint8_t *p)
 {
     uint8_t count, v, n;
@@ -130,20 +77,20 @@ static uint16_t get16(const uint8_t *p)
 
 /* --- sprites and tiles -------------------------------------------------------------------------- */
 
-/* 1:92F2
- * Moves a sprite towards (x, y) through the tiles of the current room, by its movement state f70
- * (2 standing, 3 walking, 4 jumping, 5 falling, 6 on a ladder, 7 ducking): blocked by walls and
- * ceilings, landing on floors and platforms, catching ladders. Writes the result to f04, f06.
- * Always returns 1. */
+/* 1:92F2: moves a sprite towards (x, y) through the current room by its state (2 standing,
+ * 3 walking, 4 jumping, 5 falling, 6 on a ladder, 7 ducking): stopped by walls and ceilings,
+ * landing on floors and platforms, catching ladders. Returns 1. */
 int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
 {
-    int16_t ladderx = spr->x;     /* the original leaves this uninitialized: see F.md (f) */
+    /* original bug: uninitialized, and used when WAP_LadderAt finds a whole-tile ladder. The
+     * port starts it at x, so the sprite does not move */
+    int16_t ladderx = spr->x;
     int16_t side, floory, jumpend, fally;
     BOOL r;
 
-    spr->move_flags &= ~0x40;              /* not on a platform until 1:AB3E says so */
+    spr->move_flags &= ~0x40;              /* not on a platform until WAP_OnPlatform says so */
 
-    /* catching a ladder: f74 bit 0 with the body's top, bit 3 with the point below its feet */
+    /* catching a ladder: move_flags 1 at the body's top, 8 just below its feet */
     if (((spr->move_flags & 1) && spr->state != 6 &&
          WAP_LadderAt(w, spr->x, (int16_t)(spr->y - (spr->height >> 1) + spr->body_top + 1), &ladderx)) ||
         ((spr->move_flags & 8) && spr->state != 6 &&
@@ -159,7 +106,7 @@ int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
         if (!WAP_HitWallLeft(w, spr, x, y, &side))
             x = side;
         if (WAP_OnFloor(w, spr, x, y, &floory)) {
-            spr->state = 7;           /* position not written */
+            spr->state = 7;           /* x and y not written */
             return 1;
         }
     }
@@ -194,7 +141,7 @@ int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
         return 1;
     }
 
-    if (spr->state == 4) {            /* jumping: up by the table f78 (ends at 0xDCBA) or by f7c */
+    if (spr->state == 4) {            /* jumping: up by jump_table, or jump_rise */
         jumpend = 0;
         spr->jump_count++;
         if (spr->jump_table != NULL) {
@@ -232,7 +179,7 @@ int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
             spr->fall_count = 0;
             spr->fall_step = 0;
         }
-    } else if (spr->state == 5) {     /* falling: down by the table f84, or f88 * frames up to f8c */
+    } else if (spr->state == 5) {     /* falling: down by fall_table, or fall_accel * frames */
         spr->fall_count++;
         if (spr->fall_table == NULL) {
             uint16_t fall = (uint16_t)(spr->fall_accel * spr->fall_count);
@@ -266,7 +213,7 @@ int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
                 spr->state = 5;
             }
         }
-    } else if (spr->state == 6) {     /* on a ladder: only f06 is written */
+    } else if (spr->state == 6) {     /* on a ladder: only y is written */
         if (spr->y >= y)
             WAP_ClimbUp(w, spr, x, y, &floory);
         else
@@ -294,10 +241,8 @@ int16_t WAP_MoveInRoom(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y)
     return 1;
 }
 
-/* 1:9886
- * Is there a ladder (tile flag 4, rectangle f0a) at the view pixel (x, y)? If so *outx is the
- * ladder's centre line, unless the tile's ladder rectangle is -1 (all the tile): then 1 and *outx
- * untouched. */
+/* 1:9886: is there a ladder at the view pixel (x, y)? *outx gets its centre line, except for a
+ * whole-tile ladder (left -1), where it is not written. */
 BOOL WAP_LadderAt(WAP *w, int16_t x, int16_t y, int16_t *outx)
 {
     uint16_t cellx, celly, idx, v;
@@ -329,11 +274,8 @@ BOOL WAP_LadderAt(WAP *w, int16_t x, int16_t y, int16_t *outx)
     return 1;
 }
 
-/* 1:9990
- * Does the sprite, at (x, y), stand on something? First a platform sprite (1:AB3E), then the tiles
- * under its feet at a quarter of its width in from each side: a solid rectangle (flag 2), or the top
- * of a ladder (flag 4, with no ladder in the tile above). On 1, *outy is the y that puts the sprite
- * on it; otherwise *outy = y. */
+/* 1:9990: does the sprite at (x, y) stand on something: a platform, or under its feet a solid
+ * tile or the top of a ladder? If so *outy is the y that puts it there, else *outy = y. */
 BOOL WAP_OnFloor(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 {
     int16_t px[2];
@@ -344,7 +286,7 @@ BOOL WAP_OnFloor(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 
     px[0] = (int16_t)(x - (spr->width >> 2) + 1);
     px[1] = (int16_t)((spr->width >> 2) + x - 1);
-    py = (int16_t)(y - (spr->height >> 1) + spr->body_bottom + 1 + 1);     /* just under the body's bottom */
+    py = (int16_t)(y - (spr->height >> 1) + spr->body_bottom + 1 + 1);     /* just under the body */
     *outy = y;
     if (WAP_OnPlatform(w, spr, x, y, outy))
         return 1;
@@ -368,8 +310,7 @@ found:
     return 1;
 }
 
-/* 1:9D7E
- * The current room's map entry at tile (tx, ty), clamped into the map. */
+/* 1:9D7E: the current room's map entry at tile (tx, ty), clamped into the map */
 uint16_t WAP_GetTile(WAP *w, int16_t tx, int16_t ty)
 {
     if (tx < 0)
@@ -383,9 +324,8 @@ uint16_t WAP_GetTile(WAP *w, int16_t tx, int16_t ty)
     return w->rooms[(int)w->room - 1].tile_map[(uint16_t)(w->map_cols * (uint16_t)ty + tx)];
 }
 
-/* 1:9DEA
- * Changes the current room's map entry at tile (tx, ty) and adds a pattern that draws it (over the
- * linked room's tile, 1:9EDE, when the room has one). Returns 0 when the pattern list is full. */
+/* 1:9DEA: changes the current room's map entry at tile (tx, ty) and adds a pat that draws it.
+ * Returns 0 when the pat list is full. */
 BOOL WAP_SetTile(WAP *w, int16_t tx, int16_t ty, uint16_t value)
 {
     uint16_t idx;
@@ -416,9 +356,8 @@ BOOL WAP_SetTile(WAP *w, int16_t tx, int16_t ty, uint16_t value)
     return 1;
 }
 
-/* 1:9EDE
- * Adds a pattern for tile (tx, ty) of the current room's linked room (f0c), the layer under it.
- * Returns 0 when there is none or the pattern list is full. */
+/* 1:9EDE: adds a pat for tile (tx, ty) of the current room's under-room. Returns 0 when there is
+ * none or the pat list is full. */
 BOOL WAP_DrawUnderTile(WAP *w, int16_t tx, int16_t ty)
 {
     uint16_t idx, link;
@@ -448,9 +387,8 @@ BOOL WAP_DrawUnderTile(WAP *w, int16_t tx, int16_t ty)
     return 1;
 }
 
-/* 1:9FC6
- * A tile's rectangle in view pixels: tilerect (relative to the tile, left -1: the whole tile) moved
- * to the tile that holds (x, y). */
+/* 1:9FC6: tilerect (relative to a tile, left -1: the whole tile) in view pixels, for the tile that
+ * holds (x, y) */
 void WAP_TileRect(WAP *w, int16_t x, int16_t y, const RECT *tilerect, RECT *out)
 {
     int16_t cx = (int16_t)((uint16_t)x / w->tile_width * w->tile_width);
@@ -469,10 +407,8 @@ void WAP_TileRect(WAP *w, int16_t x, int16_t y, const RECT *tilerect, RECT *out)
     }
 }
 
-/* 1:A056
- * Moving right to x: is the body's right side in a wall (flag 2 and not 0x40)? The side is tested
- * from the body's bottom up, a tile height at a time, the top last. On a wall, *outx is the x that
- * puts the sprite against it and 0 is returned; otherwise *outx = x, 1. */
+/* 1:A056: moving right to x, is the body's right side in a wall? Tested from the bottom up, a
+ * tile height at a time. On a wall returns 0 with *outx against it; otherwise 1, *outx = x. */
 BOOL WAP_HitWallRight(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outx)
 {
     int16_t top = (int16_t)(y - (spr->height >> 1) + spr->body_top + 1);
@@ -506,8 +442,7 @@ BOOL WAP_HitWallRight(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *out
     return 1;
 }
 
-/* 1:A1DC
- * The same as 1:A056 for the body's left side, moving left. */
+/* 1:A1DC: the same for the left side */
 BOOL WAP_HitWallLeft(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outx)
 {
     int16_t top = (int16_t)(y - (spr->height >> 1) + spr->body_top + 1);
@@ -541,10 +476,8 @@ BOOL WAP_HitWallLeft(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outx
     return 1;
 }
 
-/* 1:A35E
- * Does the sprite's head, at (x, y), hit a ceiling (flag 2 and not 0x40)? Tested just above the
- * body's top, a quarter of the width in from each side. On a hit *outy is the y under the ceiling
- * and 0 is returned; otherwise *outy = y, 1. */
+/* 1:A35E: does the sprite's head at (x, y) hit a ceiling? On a hit returns 0 with *outy under
+ * it; otherwise 1, *outy = y. */
 BOOL WAP_HitCeiling(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 {
     int16_t px[2];
@@ -570,10 +503,8 @@ BOOL WAP_HitCeiling(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
     return 1;
 }
 
-/* 1:A580
- * Climbing up a ladder to (x, y). The sprite stays on the ladder (*outy set) while a ladder
- * rectangle is at its top or at its feet, or a ladder top is just under its feet (then it stands:
- * f70 = 2); off the ladder it falls (f70 = 5, *outy = y). Returns 1. */
+/* 1:A580: climbing up a ladder to (x, y). At the top it stands (state 2); off the ladder it falls
+ * (state 5, *outy = y). Returns 1. */
 BOOL WAP_ClimbUp(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 {
     int16_t py, feet;
@@ -608,7 +539,7 @@ BOOL WAP_ClimbUp(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
         }
     } else {
         feet = py;
-        /* the tile under the feet; the rectangle is placed with feet, not feet + tile height */
+        /* the tile below the feet, but its rectangle is placed in the feet's tile (kept) */
         t = tile_at(w, x, (int16_t)(w->tile_height + feet));
         if (t->flags & 4) {
             WAP_TileRect(w, x, feet, &t->ladder, &r2);
@@ -626,10 +557,8 @@ BOOL WAP_ClimbUp(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
     return 1;
 }
 
-/* 1:A8B0
- * Climbing down a ladder to (x, y): on the ladder while a ladder rectangle is at the body's top or
- * feet; feet reaching a solid top stand on it (f70 = 2); otherwise it falls (f70 = 5, *outy = y).
- * Returns 1. */
+/* 1:A8B0: climbing down a ladder to (x, y). Feet reaching a solid top stand on it (state 2); off
+ * the ladder it falls (state 5, *outy = y). Returns 1. */
 BOOL WAP_ClimbDown(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 {
     int16_t py;
@@ -669,11 +598,9 @@ BOOL WAP_ClimbDown(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
     return 1;
 }
 
-/* 1:AB3E
- * Does the sprite, at (x, y), stand on a platform: a live sprite of class 0 or 2 with f1c bit 6
- * whose box (fc2..fc8) holds x and overlaps the body, with its top not above the sprite's y? Then
- * the two are linked (spr->f96 the platform, platform->f92 the rider, spr->f74 bit 6), *outy is the
- * y on top of it and 1 is returned. Every other platform tested loses its rider (f92 = NULL). */
+/* 1:AB3E: does the sprite at (x, y) stand on a platform (a class 2 or 3 sprite with flags 0x40)?
+ * If so the two are linked, *outy is the y on top of it and 1 is returned. Every other platform
+ * tested loses its rider, even one another sprite is riding (kept). */
 BOOL WAP_OnPlatform(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 {
     int16_t top, bottom, pl, pt, v;
@@ -716,9 +643,7 @@ BOOL WAP_OnPlatform(WAP *w, WAPSPRITE *spr, int16_t x, int16_t y, int16_t *outy)
 
 /* --- the palette -------------------------------------------------------------------------------- */
 
-/* 1:AD2A
- * WAP_InitPal: is the screen a palette device; no palettes yet; a 256-entry LOGPALETTE; the remap
- * table the identity. */
+/* 1:AD2A: notes whether the screen is a palette device and sets the remap table to the identity */
 BOOL WAP_InitPal(WAP *w, int16_t arg)
 {
     HDC dc;
@@ -743,10 +668,8 @@ BOOL WAP_InitPal(WAP *w, int16_t arg)
     return 1;
 }
 
-/* 1:ADBC
- * Loads the palette: the first 0x400 bytes of the file (256 PALETTEENTRYs, MICRO1.IMG) into the
- * LOGPALETTE; on a palette device it becomes the current palette, selected and realized. The
- * previous palette is kept in f8616, not deleted. */
+/* 1:ADBC: loads the palette from the first 0x400 bytes of the file (MICRO1.IMG); on a palette
+ * device it is selected and realized. The previous one is kept in old_palette, not deleted. */
 BOOL WAP_LoadPal(WAP *w, LPCSTR path)
 {
     HFILE f = HFILE_ERROR;
@@ -784,8 +707,7 @@ fail:
     return 0;
 }
 
-/* 1:AEB0
- * Selects and realizes the current palette again (on activation, after a dialog). */
+/* 1:AEB0: selects and realizes the game's palette again */
 BOOL WAP_RealizePal(WAP *w)
 {
     HPALETTE old;
@@ -802,8 +724,7 @@ BOOL WAP_RealizePal(WAP *w)
     return 1;
 }
 
-/* 1:AF24
- * Puts the original palette back and deletes the game's. */
+/* 1:AF24: puts the original palette back and deletes the game's */
 BOOL WAP_RestorePal(WAP *w)
 {
     if (w == NULL || !w->pal_device)
@@ -815,9 +736,8 @@ BOOL WAP_RestorePal(WAP *w)
     return 1;
 }
 
-/* 1:AF8E
- * The remap table for a 16-colour display: each palette entry rounded to the nearest of the 16
- * standard VGA colours (greys near C0C0C0 to it), remap[i] its palette index. */
+/* 1:AF8E: the remap table for a 16-colour display: each colour rounded to one of the 16 VGA
+ * colours */
 BOOL WAP_Remap16(WAP *w)
 {
     static const uint8_t vga[16][4] = {     /* red, green, blue, index */
@@ -829,8 +749,8 @@ BOOL WAP_Remap16(WAP *w)
         { 0xff, 0xff, 0xff, 0x13 },
     };
     uint8_t c[3];
-    uint8_t idx = 0;        /* kept from the previous entry when none matches; the original's
-                               first value is whatever was on the stack */
+    uint8_t idx = 0;        /* when no VGA colour matches, the previous entry's is used. Original
+                               bug: for entry 0 that is stack garbage; the port uses 0 */
     int i, k, j;
 
     if (w == NULL)
@@ -853,10 +773,8 @@ BOOL WAP_Remap16(WAP *w)
     return 1;
 }
 
-/* 1:B1D4
- * The identity palette (256-colour displays): the system palette with the static colours kept and
- * the rest PC_NOCOLLAPSE; remap[i] the index nearest the game's colour i, f1d12 the new palette's
- * entries. It replaces the current palette. */
+/* 1:B1D4: makes an identity palette from the system palette (256-colour displays), remaps the
+ * game's colours to it, and makes it the current palette */
 BOOL WAP_IdentityPal(WAP *w)
 {
     LOGPALETTE lp;
@@ -872,7 +790,7 @@ BOOL WAP_IdentityPal(WAP *w)
     if (dc == NULL)
         return 0;
     if (GetDeviceCaps(dc, SIZEPALETTE) != 0x100)
-        return 0;                   /* the DC is not released: kept */
+        return 0;                   /* original bug: the DC is not released */
     if (GetSystemPaletteUse(dc) == SYSPAL_STATIC)
         nstatic = (int16_t)GetDeviceCaps(dc, NUMCOLORS);
     else
@@ -909,8 +827,7 @@ BOOL WAP_IdentityPal(WAP *w)
     return 1;
 }
 
-/* 1:B3CC
- * Every frame of every image goes through the remap table (the frames are RLE8). */
+/* 1:B3CC: puts every frame of every image through the remap table */
 BOOL WAP_RemapImages(WAP *w)
 {
     WAPIMAGE *img;
@@ -929,9 +846,7 @@ BOOL WAP_RemapImages(WAP *w)
     return 1;
 }
 
-/* 1:B52E
- * Page 1 or 2 goes through the remap table: RLE8 when its BITMAPINFO says so, otherwise its
- * width * height bytes. */
+/* 1:B52E: puts page 1 or 2 through the remap table */
 BOOL WAP_RemapPage(WAP *w, int16_t page)
 {
     uint8_t *buf;
@@ -956,8 +871,7 @@ BOOL WAP_RemapPage(WAP *w, int16_t page)
     return 1;
 }
 
-/* 1:B6A4
- * Both pages through the remap table (1:B52E for page 1, then page 2). */
+/* 1:B6A4: puts both pages through the remap table */
 BOOL WAP_RemapPages(WAP *w)
 {
     uint32_t n;
@@ -979,8 +893,7 @@ BOOL WAP_RemapPages(WAP *w)
 
 /* --- the saved games file ------------------------------------------------------------------------ */
 
-/* 1:B91E
- * Empties the 10 slots ("(empty)") and writes the saved games file. */
+/* 1:B91E: empties the 10 slots and writes the saved games file */
 BOOL Save_CreateFile(const char *name)
 {
     uint8_t *slot;
@@ -999,8 +912,7 @@ BOOL Save_CreateFile(const char *name)
     return 1;
 }
 
-/* 1:B980
- * Reads the saved games file; 0 if it is missing or short. */
+/* 1:B980: reads the saved games file; 0 if it is missing or short */
 BOOL Save_ReadFile(const char *name)
 {
     HFILE f = HFILE_ERROR;
@@ -1016,12 +928,11 @@ BOOL Save_ReadFile(const char *name)
         }
     }
     if (f != HFILE_ERROR)
-        _lclose(f);                 /* a short file is closed twice: kept */
+        _lclose(f);                 /* original bug: a short file is closed twice */
     return 0;
 }
 
-/* 1:B9D2
- * Writes the saved games file. */
+/* 1:B9D2: writes the saved games file */
 BOOL Save_WriteFile(const char *name)
 {
     HFILE f;
@@ -1037,8 +948,7 @@ BOOL Save_WriteFile(const char *name)
     return 1;
 }
 
-/* 1:BA16
- * The "Save game" dialog: returns the slot picked (1 to 10), 0 for none. */
+/* 1:BA16: the Save Game dialog; returns the slot picked (1 to 10), 0 for none */
 int16_t Save_AskSaveSlot(HWND hwnd, HINSTANCE inst)
 {
     FARPROC proc = MakeProcInstance((FARPROC)DlgSaveGame, inst);
@@ -1050,8 +960,7 @@ int16_t Save_AskSaveSlot(HWND hwnd, HINSTANCE inst)
     return g_saveSlot;
 }
 
-/* 1:BA58
- * The "Restore game" dialog: returns the slot picked (1 to 10), 0 for none or an empty slot. */
+/* 1:BA58: the Restore Game dialog; returns the slot picked (1 to 10), 0 for none or an empty one */
 int16_t Save_AskRestoreSlot(HWND hwnd, HINSTANCE inst)
 {
     FARPROC proc = MakeProcInstance((FARPROC)DlgRestoreGame, inst);
@@ -1060,15 +969,14 @@ int16_t Save_AskRestoreSlot(HWND hwnd, HINSTANCE inst)
         return 0;
     DialogBox(inst, "RESTOREGAME", hwnd, (DLGPROC)proc);
     FreeProcInstance(proc);
-    /* g_saveSlot 0: the original compares the 8 bytes at DS:1810 (before the slots); 0 either way */
+    /* with g_saveSlot 0 the original compares DS:1810, before the slots; the result is 0 either way */
     if (g_saveSlot == 0 || memcmp(GSF_SLOT(g_saveSlot - 1), "(empty)", 8) == 0)
         return 0;
     return g_saveSlot;
 }
 
-/* 1:BAC0
- * The "Save game" dialog procedure: edits 0x44C to 0x455 hold the slot names, buttons 0x4B0 to
- * 0x4B9 save to a slot; OK saves to the slot whose edit has the focus. The name typed is kept. */
+/* 1:BAC0: the Save Game dialog: edits 0x44C to 0x455 hold the slot names, buttons 0x4B0 to 0x4B9
+ * pick a slot, OK picks the slot whose edit has the focus. The name typed is kept. */
 BOOL DlgSaveGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     HWND focus;
@@ -1110,8 +1018,7 @@ BOOL DlgSaveGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
-/* 1:BBA0
- * The "Restore game" dialog procedure: as 1:BAC0, but nothing is read back from the edits. */
+/* 1:BBA0: the Restore Game dialog: as 1:BAC0, but the names are not read back */
 BOOL DlgRestoreGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     HWND focus;
@@ -1150,9 +1057,8 @@ BOOL DlgRestoreGame(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
-/* 1:BC38
- * Saves the game into slot 1 to 10 (in memory; 1:B9D2 writes the file): the room, the jump power,
- * the power-up and its time, and the player's sprite. */
+/* 1:BC38: saves the game into slot 1 to 10 in memory: the room, the jump length, the power-up,
+ * and the player's sprite */
 BOOL Save_StoreSlot(int16_t slot)
 {
     uint8_t *p;
@@ -1170,9 +1076,8 @@ BOOL Save_StoreSlot(int16_t slot)
     return 1;
 }
 
-/* 1:BC9E
- * Restores the game from slot 1 to 10: the player's sprite (its procedures and tables set up again
- * by 2:6AB8), the globals, then the room is entered afresh. 0 for an empty slot. */
+/* 1:BC9E: restores the game from slot 1 to 10 (0 for an empty slot): the player's sprite, set up
+ * again by PlayerInit, the globals, then the room */
 BOOL Save_LoadSlot(int16_t slot)
 {
     uint8_t *p;
@@ -1199,8 +1104,7 @@ BOOL Save_LoadSlot(int16_t slot)
 
 /* --- the music (MCI sequencer, alias CurMusic) --------------------------------------------------- */
 
-/* 1:BD72
- * Music set-up: no music without a MIDI device. */
+/* 1:BD72: music set-up; no music without a MIDI device */
 void Music_Init(HINSTANCE inst, HWND hwnd)
 {
     g_musicInst = inst;
@@ -1213,8 +1117,7 @@ void Music_Init(HINSTANCE inst, HWND hwnd)
         g_midiDevice = 1;
 }
 
-/* 1:BDA0
- * Closes the music. */
+/* 1:BDA0: closes the music */
 void Music_Done(void)
 {
     if (g_midiDevice) {
@@ -1223,8 +1126,7 @@ void Music_Done(void)
     }
 }
 
-/* 1:BDBE
- * Plays a MIDI file from the start (MM_MCINOTIFY to g_musicWnd when it ends). */
+/* 1:BDBE: plays a MIDI file from the start (MM_MCINOTIFY when it ends) */
 void Music_Play(const char *file)
 {
     char buf[256];
@@ -1239,8 +1141,7 @@ void Music_Play(const char *file)
     g_musicPauseCount = 0;
 }
 
-/* 1:BE46
- * Closes the music (as 1:BDA0). */
+/* 1:BE46: closes the music, as 1:BDA0 */
 void Music_Stop(void)
 {
     if (g_midiDevice) {
@@ -1249,8 +1150,7 @@ void Music_Stop(void)
     }
 }
 
-/* 1:BE64
- * Plays the current music again from the start, opening it again if that fails. */
+/* 1:BE64: plays the current music again from the start, opening it again if that fails */
 void Music_Replay(void)
 {
     char buf[256];
@@ -1266,8 +1166,7 @@ void Music_Replay(void)
     g_musicPauseCount = 0;
 }
 
-/* 1:BEE0
- * Pauses the music (nested: g_musicPauseCount counts the pauses). */
+/* 1:BEE0: pauses the music; pauses nest */
 void Music_Pause(void)
 {
     if (!g_musicOn)
@@ -1277,8 +1176,7 @@ void Music_Pause(void)
     g_musicPauseCount++;
 }
 
-/* 1:BF0A
- * Ends a pause; the last one plays the music on. */
+/* 1:BF0A: ends a pause; the last one plays the music on */
 void Music_Resume(void)
 {
     if (g_musicOn && g_musicPauseCount > 0 && --g_musicPauseCount == 0 && g_musicOn)

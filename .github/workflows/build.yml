@@ -1,5 +1,5 @@
-# Builds the port on every push and pull request, and keeps the programs as downloads.
-# The game files are not here: the builds are checked, not played.
+# Builds and tests every push and pull request. A version tag (v0.2.0, matching VERSION) also
+# publishes a release with a signed APK (see docs/RELEASING.md).
 name: build
 
 on:
@@ -9,9 +9,8 @@ on:
 
 jobs:
   linux:
-    # Built inside the Steam Runtime (sniper: glibc 2.31, what the Steam Deck and Steam on any distro
-    # run games in), with SDL2 built in, so the program needs only the C library and runs on any
-    # desktop Linux from 2020 on as well as the Deck.
+    # Built in the Steam Runtime (sniper, glibc 2.31) so it runs on the Steam Deck and any
+    # desktop Linux from 2020 on.
     runs-on: ubuntu-latest
     container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
     steps:
@@ -63,8 +62,23 @@ jobs:
           java-version: '17'
       - name: NDK and CMake
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" "cmake;3.22.1" > /dev/null
+      - name: Release signing key (version tags only; other builds use the debug key)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MICROMAN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The MICROMAN_KEYSTORE_BASE64 secret is missing: a release must be signed with the release key"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "MICROMAN_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - name: Build the APK (SDL2 fetched and built for each ABI)
         working-directory: android
+        env:
+          MICROMAN_KEYSTORE_PASSWORD: ${{ secrets.MICROMAN_KEYSTORE_PASSWORD }}
+          MICROMAN_KEY_ALIAS: ${{ secrets.MICROMAN_KEY_ALIAS }}
+          MICROMAN_KEY_PASSWORD: ${{ secrets.MICROMAN_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
@@ -72,6 +86,32 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
       - name: Native libraries aligned for 16 KB pages
         run: python3 tools/check_runtime.py --android android/app/build/intermediates/merged_native_libs/release/*/out/lib/*/*.so
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in VERSION
+        run: |
+          v=$(head -n 1 VERSION)
+          if [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but VERSION says $v"
+            exit 1
+          fi
+          echo "V=$v" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package the downloads
+        run: sh tools/release/package.sh "$V" artifacts dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "MicroMan port $V" --generate-notes
 
   mingw:
     runs-on: ubuntu-latest
@@ -111,3 +151,7 @@ jobs:
           python-version: '3.x'
       - name: The decomp tools compile (running them needs the game files)
         run: python -m py_compile decomp/tools/*.py tools/*.py
+      - name: The save states' list of the game's variables matches data.c
+        run: python tools/gen_state_vars.py --check
+      - name: The matching build's 16-bit headers match wap.h, game.h and data.h
+        run: python decomp/tools/gen_mm16.py --check

@@ -16,7 +16,6 @@ int opl_load(OplMusic *m, const unsigned char *data, size_t size);    /* a MIDI 
 void opl_rewind(OplMusic *m);       /* back to the start, all notes off */
 void opl_render(OplMusic *m, short *out, unsigned frames);           /* stereo, interleaved */
 int opl_at_end(const OplMusic *m);
-void opl_set_gain(OplMusic *m, double gain);
 
 #ifdef __cplusplus
 }

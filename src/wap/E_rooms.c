@@ -1,22 +1,17 @@
-/* E_rooms.c: WAP engine, 1:75AE to 1:92F2 of MICRO1.EXE.
- *
- * Sprite collisions, the rooms (MICRO1.RMP), the room objects that become sprites, and drawing a
- * room's tiles into the pattern list. See docs/fields/E.md for the fields and the RMP format.
- */
+/* E_rooms.c: WAP engine, 1:75AE to 1:92F2 of MICRO1.EXE: sprite collisions, the rooms
+ * (MICRO1.RMP), the room objects that become sprites, and drawing a room's tiles as pats.
+ * docs/fields/E.md has the RMP format. */
 #include "wap.h"
-
-#include <string.h>
 
 /* little-endian reads from a file image (the RMP records are not word aligned) */
 #define RD16(p) ((int16_t)((uint16_t)((const uint8_t *)(p))[0] | (uint16_t)((const uint8_t *)(p))[1] << 8))
 #define RD32(p) ((int32_t)((uint32_t)(uint16_t)RD16(p) | (uint32_t)(uint16_t)RD16((const uint8_t *)(p) + 2) << 16))
 
-/* The hit box of a sprite, as the original's (inlined) macro computed it: the box f_c2..f_c8 is
- * relative to the top left of the sprite's image, which is centred on (f04, f06). */
+/* the top left of a sprite's image, which is centred on (x, y); the hit box is relative to it */
 #define SPR_LEFT0(s) ((int16_t)((s)->x - ((uint16_t)(s)->width >> 1) + 1))
 #define SPR_TOP0(s) ((int16_t)((s)->y - ((uint16_t)(s)->height >> 1) + 1))
 
-/* the box's width, height and centre (16-bit arithmetic, signed halving as `/ 2`) */
+/* the hit box's width, height and centre */
 #define SPR_BOX(s, w, h, cx, cy)                                         \
     do {                                                                 \
         int16_t l_ = (int16_t)(SPR_LEFT0(s) + (s)->box_left);                 \
@@ -39,9 +34,8 @@
     ((int16_t)(SPR_LEFT0(s) + (s)->box_left) <= (x) && (int16_t)(SPR_LEFT0(s) + (s)->box_right) >= (x) && \
      (int16_t)(SPR_TOP0(s) + (s)->box_top) <= (y) && (int16_t)(SPR_TOP0(s) + (s)->box_bottom) >= (y))
 
-/* A sprite hurt by `damage`: its health (f50) goes down, f52/f54 is where it was hit, and its
- * behaviour (fa2) becomes its "hit" (faa) or "killed" (fb2) handler, or its default (fa6) if that is
- * none. f16 (the frame timer) restarts when a handler was set. */
+/* a sprite hurt by `damage` at (hx, hy): its behaviour becomes proc_hit, or proc_killed when its
+ * energy is gone, or proc_default if that is NULL. wait is cleared only when a handler was set. */
 #define SPR_HURT(s, damage, hx, hy)                          \
     do {                                                     \
         (s)->energy -= (damage);                                \
@@ -55,14 +49,13 @@
     } while (0)
 
 /* 1:75AE
- * The collisions between the sprite classes, once a frame. Class 1 holds the player; the classes
- * (WAP_InitSprites' counts) are 0: 3, 1: 1, 2: 6, 3: 15, 4: 6, 5: 5, 6: 2 in MicroMan.
- *   1. every class-1 sprite against every class-0 and class-2 sprite (box against box)
- *   2. every class-4 sprite that does damage against the class-1 sprites (its point in their box)
- *   3. every class-3 sprite that does damage against classes 0 and 2 (its point in their box)
- *   4. every class-5 sprite that does damage against classes 0, 2 and 1 (box against box)
- * Sprite flags (f1c): 0x01 used up, 0x0C touching it calls its own "hit" handler, 0x10 can't be
- * hurt, 0x80 bounces shots back. */
+ * The collisions between the sprite classes, once a frame:
+ *   1. class 1 (the player) against classes 2 and 3, box against box
+ *   2. class 5 (enemy shots) against class 1, its centre in the box
+ *   3. class 4 (player shots) against classes 2 and 3, its centre in the box
+ *   4. class 6 against classes 2, 3 and 1, box against box
+ * Sprite flags: 1 used up, 0x0C touching it runs its own proc_hit, 0x10 can't be hurt, 0x80
+ * bounces shots. */
 int16_t WAP_CheckCollisions(WAP *w)
 {
     WAPSPRITE *a, *b;
@@ -70,7 +63,7 @@ int16_t WAP_CheckCollisions(WAP *w)
     int16_t aw, ah, acx, acy;   /* the box of a */
     int16_t bw, bh, bcx, bcy;   /* the box of b */
 
-    /* 1. class 1 against classes 0 and 2 */
+    /* 1. class 1 against classes 2 and 3 */
     a = w->class1_sprites;
     for (i = 0; i < w->class1_size; i++, a++) {
         if (a->id == -1)
@@ -112,7 +105,7 @@ int16_t WAP_CheckCollisions(WAP *w)
             if (b->flags & 0x0c) {
                 if (b->proc_hit == 0)
                     continue;
-                /* unlike class 0, f8e is not set here */
+                /* unlike class 2, touched_by is not set here */
                 b->proc = b->proc_hit;
                 b->hit_x = (int16_t)((int16_t)(bcx + acx) / 2);
                 b->hit_y = (int16_t)((int16_t)(bcy + acy) / 2);
@@ -128,7 +121,7 @@ int16_t WAP_CheckCollisions(WAP *w)
         }
     }
 
-    /* 2. class 4 (its centre point) against class 1 */
+    /* 2. class 5 against class 1 */
     a = w->class5_sprites;
     for (i = 0; i < w->class5_size; i++, a++) {
         if (a->id == -1 || a->damage == 0)
@@ -145,7 +138,7 @@ int16_t WAP_CheckCollisions(WAP *w)
         }
     }
 
-    /* 3. class 3 (its centre point) against classes 0 and 2 */
+    /* 3. class 4 against classes 2 and 3 */
     a = w->class4_sprites;
     for (i = 0; i < w->class4_size; i++, a++) {
         if (a->id == -1 || a->damage == 0)
@@ -189,8 +182,8 @@ int16_t WAP_CheckCollisions(WAP *w)
             if (!POINT_IN_SPR(b, a->x, a->y))
                 continue;
             if (b->flags & 0x80) {
-                /* bug kept: the count of class 0, not class 2, ends the loop, so with more class-2
-                 * than class-0 sprites the bounced shot goes on to the next class-2 sprites */
+                /* original bug: ends the loop with class 2's count, not class 3's, so with more
+                 * class-3 than class-2 sprites the bounced shot goes on to the next ones */
                 j = w->class2_size;
                 if (a->proc_killed != 0)
                     a->proc = a->proc_killed;
@@ -216,7 +209,7 @@ int16_t WAP_CheckCollisions(WAP *w)
         }
     }
 
-    /* 4. class 5 against classes 0, 2 and 1 */
+    /* 4. class 6 against classes 2, 3 and 1 */
     a = w->class6_sprites;
     for (i = 0; i < w->class6_size; i++, a++) {
         if (a->id == -1 || a->damage == 0)
@@ -272,8 +265,8 @@ BOOL WAP_InitRooms(WAP *w, int16_t arg)
     if (w == NULL)
         return FALSE;
     w->f4bc8 = arg;
-    w->room_count = 0;               /* rooms loaded */
-    w->room = 0xffff;          /* current room: none */
+    w->room_count = 0;
+    w->room = 0xffff;                   /* no room */
     for (i = 0; i < 256; i++) {
         w->rooms[i].index = -1;
         w->rooms[i].tile_map_mem = 0;
@@ -283,8 +276,8 @@ BOOL WAP_InitRooms(WAP *w, int16_t arg)
 }
 
 /* 1:8314
- * Reads MICRO1.RMP: the map geometry, 256 tile records, 256 room records, then each room's tile map
- * and objects. Returns the number of rooms, or 0 if anything fails (whatever was allocated stays). */
+ * Reads MICRO1.RMP: the map size, 256 tile records, 256 room records, then each room's tile map
+ * and objects. Returns the number of rooms, or 0 on failure (nothing allocated is freed). */
 uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
 {
     HFILE f;
@@ -312,12 +305,12 @@ uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
         goto fail;
     w->room_count = 0;
     w->room = 0;
-    w->tile_height = RD16(buf + 0x0c);    /* tile height */
-    w->tile_width = RD16(buf + 0x0a);    /* tile width */
-    w->map_rows = RD16(buf + 0x06);    /* map rows */
-    w->map_cols = RD16(buf + 0x08);    /* map columns */
-    w->map_left = RD16(buf + 0x02);    /* map left */
-    w->map_top = RD16(buf + 0x04);    /* map top */
+    w->tile_height = RD16(buf + 0x0c);
+    w->tile_width = RD16(buf + 0x0a);
+    w->map_rows = RD16(buf + 0x06);
+    w->map_cols = RD16(buf + 0x08);
+    w->map_left = RD16(buf + 0x02);
+    w->map_top = RD16(buf + 0x04);
     for (i = 0; i < 256; i++)
         memcpy(&w->tiles[i], buf + 0x18 + i * 0x18, 0x18);
     GlobalUnlock(hbuf);
@@ -329,7 +322,7 @@ uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
         goto fail;
     buf = GlobalLock(hbuf);
     if (buf == NULL) {
-        GlobalUnlock(hbuf);         /* sic: GlobalFree was meant */
+        GlobalUnlock(hbuf);         /* original bug: GlobalFree was meant */
         goto fail;
     }
     if (_lread(f, buf, 0x3500) != 0x3500)
@@ -345,19 +338,19 @@ uint16_t WAP_LoadRooms(WAP *w, LPCSTR path)
         }
         room->index = (int16_t)i;
         w->room_count++;
-        room->tile_image = RD16(rec + 0x19);   /* tile image */
-        room->room_up = RD16(rec + 0x1b);   /* room above */
-        room->room_down = RD16(rec + 0x1d);   /* room below */
-        room->room_right = RD16(rec + 0x1f);   /* room to the right */
-        room->room_left = RD16(rec + 0x21);   /* room to the left */
-        room->under_room = RD16(rec + 0x23);   /* room drawn under this one */
-        room->object_count = RD16(rec + 0x25);   /* object count */
+        room->tile_image = RD16(rec + 0x19);
+        room->room_up = RD16(rec + 0x1b);
+        room->room_down = RD16(rec + 0x1d);
+        room->room_right = RD16(rec + 0x1f);
+        room->room_left = RD16(rec + 0x21);
+        room->under_room = RD16(rec + 0x23);
+        room->object_count = RD16(rec + 0x25);
 
         /* the tile map */
         _llseek(f, RD32(rec + 0x2d), 0);
         if (room->tile_map_mem != 0) {
             GlobalUnlock(room->tile_map_mem);
-            if (GlobalFree(room->tile_map_mem) != 0)     /* sic: GlobalFree returns 0 when it worked */
+            if (GlobalFree(room->tile_map_mem) != 0)     /* original bug: GlobalFree returns 0 when it worked */
                 room->tile_map_mem = 0;
         }
         room->tile_map_mem = GlobalAlloc(GMEM_FIXED, size);
@@ -400,8 +393,7 @@ fail:
     return 0;
 }
 
-/* 1:86D6
- * Sets the procedure that makes a sprite for room objects of a type (1 to 255). */
+/* 1:86D6: sets the sprite procedure for room objects of a type (1 to 255) */
 BOOL WAP_SetObjectProc(WAP *w, SPRITEPROC proc, uint16_t type)
 {
     if (w == NULL || (uint16_t)(type - 1) >= 0xff)
@@ -410,9 +402,8 @@ BOOL WAP_SetObjectProc(WAP *w, SPRITEPROC proc, uint16_t type)
     return TRUE;
 }
 
-/* 1:8716
- * Makes a sprite for object n (1-based) of the current room, with its type's procedure, and copies
- * the object's state into it. Returns the sprite, or NULL. */
+/* 1:8716: makes a sprite for object n (1-based) of the current room and copies the object's
+ * state into it. Returns the sprite, or NULL. */
 WAPSPRITE *WAP_SpawnObject(WAP *w, uint16_t n)
 {
     WAPROOM *room;
@@ -434,7 +425,7 @@ WAPSPRITE *WAP_SpawnObject(WAP *w, uint16_t n)
         return NULL;
     obj = &room->objects[n];
 
-    /* flags: 0x0001 with 0x1000, or 0x0002 with 0x4000: not (again) */
+    /* once-only and already spawned, or written back and gone */
     if ((obj->flags & 0x0001) && (obj->flags & 0x1000))
         return NULL;
     if ((obj->flags & 0x0002) && (obj->flags & 0x4000))
@@ -482,7 +473,7 @@ WAPSPRITE *WAP_SpawnObject(WAP *w, uint16_t n)
     spr->gun_y = obj->f38;
     spr->f62 = obj->f3a;
     spr->damage = obj->damage;
-    spr->box_left = obj->box_left;        /* the hit box, four words */
+    spr->box_left = obj->box_left;
     spr->box_top = obj->box_top;
     spr->box_right = obj->box_right;
     spr->box_bottom = obj->box_bottom;
@@ -491,8 +482,7 @@ WAPSPRITE *WAP_SpawnObject(WAP *w, uint16_t n)
     return spr;
 }
 
-/* 1:89E2
- * Makes the sprites for every object of the current room. Returns how many were made. */
+/* 1:89E2: makes the sprites for every object of the current room; returns how many */
 int16_t WAP_SpawnRoomObjects(WAP *w)
 {
     int16_t count = 0;
@@ -508,9 +498,8 @@ int16_t WAP_SpawnRoomObjects(WAP *w)
     return count;
 }
 
-/* 1:8A4E
- * Copies a room object's sprite back into its object record, so the room remembers it. Only sprites
- * made from objects (f20 & 0x2000) count; only those flagged 0x0002 are written back. */
+/* 1:8A4E: copies a sprite back into the room object it was made from, if it has one (obj_flags
+ * 0x2000) and is flagged to be written back (2) */
 BOOL WAP_StoreObject(WAP *w, WAPSPRITE *spr)
 {
     WAPOBJ *obj;
@@ -557,13 +546,12 @@ BOOL WAP_StoreObject(WAP *w, WAPSPRITE *spr)
         obj->flags = spr->obj_flags;
         obj->f46 = spr->hit_state;
         obj->state = spr->state;
-        obj->proc = (uint32_t)(uintptr_t)spr->proc;           /* the sprite's current behaviour */
+        obj->proc = (uint32_t)(uintptr_t)spr->proc;
     }
     return TRUE;
 }
 
-/* 1:8BAC
- * WAP_StoreObject for every sprite. Returns how many were room objects. */
+/* 1:8BAC: WAP_StoreObject for every sprite; returns how many were room objects */
 int16_t WAP_StoreAllObjects(WAP *w)
 {
     WAPSPRITE *spr = w->sprites;
@@ -575,9 +563,8 @@ int16_t WAP_StoreAllObjects(WAP *w)
     return count;
 }
 
-/* 1:8BFC
- * Makes room `r` (1-based) the current room: its under-room first, then a pattern for every tile
- * of its map, all patterns drawn, and the page shown. */
+/* 1:8BFC: makes room r (1-based) the current room: its under-room first, then a pat for every
+ * tile, all pats drawn and page 1 copied to page 2 */
 BOOL WAP_SetRoom(WAP *w, uint16_t r)
 {
     WAPROOM *room;
@@ -623,7 +610,7 @@ BOOL WAP_SetRoom(WAP *w, uint16_t r)
     w->room = r + 1;
     w->full_redraw = 1;
 
-    drawn = 0;     /* counted but not used */
+    drawn = 0;     /* counted, never used */
     for (i = 0; i < w->pat_count; i++) {
         pat = &w->pats[i];
         if (pat->index == -1)
@@ -638,9 +625,8 @@ BOOL WAP_SetRoom(WAP *w, uint16_t r)
     return TRUE;
 }
 
-/* 1:8E04
- * Changes to room `r` (1-based) from the current room: like WAP_SetRoom, but only the tiles that
- * differ from the current room's get a pattern. The game calls it on leaving by an edge. */
+/* 1:8E04: like WAP_SetRoom, but only the tiles that differ from the current room's get a pat.
+ * Used when the player leaves by an edge. */
 BOOL WAP_ChangeRoom(WAP *w, uint16_t r)
 {
     WAPROOM *room;
@@ -683,7 +669,7 @@ BOOL WAP_ChangeRoom(WAP *w, uint16_t r)
             if (w->map_rows <= (uint16_t)orow)
                 orow = (int16_t)(w->map_rows - 1);
             tile = room->tile_map[k++];
-            /* the current room is assumed set (w->f4bba 1 to 256) */
+            /* assumes a current room is set */
             if (w->rooms[w->room - 1].tile_map[(uint16_t)(w->map_cols * (uint16_t)orow) + (uint16_t)ocol] != tile) {
                 pat = WAP_AddPat(w, x, y, img, tile);
                 if (pat == NULL)
@@ -701,7 +687,7 @@ BOOL WAP_ChangeRoom(WAP *w, uint16_t r)
     w->room = r + 1;
     w->full_redraw = 1;
 
-    drawn = 0;     /* counted but not used */
+    drawn = 0;     /* counted, never used */
     for (i = 0; i < w->pat_count; i++) {
         pat = &w->pats[i];
         if (pat->index == -1)
@@ -716,9 +702,8 @@ BOOL WAP_ChangeRoom(WAP *w, uint16_t r)
     return TRUE;
 }
 
-/* 1:9084
- * Draws room `r` (1-based) as a layer under the room being set: a pattern for every tile of its
- * map, then all patterns drawn. The current room does not change and the page is not shown. */
+/* 1:9084: draws room r (1-based) as the layer under the room being set. The current room does not
+ * change. */
 BOOL WAP_DrawRoomLayer(WAP *w, uint16_t r)
 {
     WAPROOM *room;
@@ -759,7 +744,7 @@ BOOL WAP_DrawRoomLayer(WAP *w, uint16_t r)
         y += w->tile_height;
     }
 
-    drawn = 0;     /* counted but not used */
+    drawn = 0;     /* counted, never used */
     for (i = 0; i < w->pat_count; i++) {
         pat = &w->pats[i];
         if (pat->index == -1)
@@ -773,8 +758,8 @@ BOOL WAP_DrawRoomLayer(WAP *w, uint16_t r)
     return TRUE;
 }
 
-/* The current room's neighbours (1-based room numbers, 0 for none). Only "no room" (0) is checked:
- * with the 0xFFFF that WAP_InitRooms leaves, the original read outside the room table. */
+/* The current room's neighbours (1-based, 0 none). Original bug: only room 0 is checked, so with
+ * the 0xFFFF that WAP_InitRooms leaves they read outside the room table. */
 
 /* 1:9222 */
 int16_t WAP_GetRoomUp(WAP *w)

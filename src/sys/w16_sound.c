@@ -1,18 +1,15 @@
-/* w16_sound.c: MMSYSTEM and WAVEMIX.DLL for the port: sndPlaySound, WaveMix's channels, and MIDI
- * music through MCI ("open micro1.m01 type sequencer alias CurMusic", "play CurMusic notify").
+/* w16_sound.c: MMSYSTEM and WAVEMIX.DLL for the port: sndPlaySound, WaveMix channels, and MIDI
+ * music through MCI strings ("play CurMusic notify").
  *
- * Everything is mixed here into one SDL audio stream. Music plays on an emulated OPL3 FM chip with
- * a General MIDI instrument bank, both built into the program (opl_music.cpp), so it sounds like a
- * Sound Blaster of the time with nothing to install. A SoundFont (.sf2) put next to the game, or
- * named in the settings, is played by TinySoundFont instead. */
+ * Everything is mixed into one SDL audio stream. Music plays on the built-in OPL3 emulation
+ * (opl_music.cpp), or on TinySoundFont if a SoundFont (.sf2) is found or set. */
 #include "w16_int.h"
 #include "sound.h"
 #include "opl_music.h"
 #include "hostfs.h"
+#include "state.h"
 
 #include <SDL.h>
-#include <ctype.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +28,7 @@ static SoundSettings settings = {100, 100, 100, ""};
 /* --- decoded sounds --------------------------------------------------------------------------- */
 
 typedef struct Wave {
-    const void *key;            /* where it came from: a resource's data, or a file name copy */
+    const void *key;            /* a resource's data, or a copy of the file's path */
     int16_t *pcm;               /* mono */
     int len;                    /* samples */
     int rate;
@@ -95,7 +92,6 @@ static Wave *wave_file(const char *name)
     char path[1100];
     if (!w16_find_file(name, path, sizeof path))
         return NULL;
-    /* files are keyed by their name, kept */
     for (Wave *w = waves; w; w = w->next)
         if (w->key && strcmp((const char *)w->key, path) == 0)
             return w;
@@ -105,10 +101,15 @@ static Wave *wave_file(const char *name)
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    uint8_t *b = malloc(n > 0 ? n : 1);
-    size_t got = fread(b, 1, n, f);
+    if (n < 0)
+        n = 0;
+    uint8_t *b = malloc((size_t)n + 1);
+    size_t got = b ? fread(b, 1, (size_t)n, f) : 0;
     fclose(f);
-    Wave *w = wave_decode(strdup(path), b, got);
+    char *key = strdup(path);
+    Wave *w = b && key ? wave_decode(key, b, got) : NULL;
+    if (!w)
+        free(key);
     free(b);
     return w;
 }
@@ -121,7 +122,7 @@ static Wave *wave_file(const char *name)
 
 typedef struct {
     Wave *wave;
-    uint32_t pos;               /* 16.16 */
+    uint64_t pos;               /* 16.16 fixed point, 64-bit as some sounds pass 65536 samples */
     uint32_t step;
     int loops;                  /* -1 forever */
     Wave *queue[QLEN];
@@ -141,13 +142,13 @@ static void voice_start(Voice *v, Wave *w, int loops)
     v->loops = loops;
 }
 
-static int voice_mix(Voice *v, float *out, int frames, float gain)
+static void voice_mix(Voice *v, float *out, int frames, float gain)
 {
     int done = 0;
     while (v->wave && done < frames) {
         Wave *w = v->wave;
-        uint32_t idx = v->pos >> 16;
-        if (idx >= (uint32_t)w->len) {
+        uint64_t idx = v->pos >> 16;
+        if (idx >= (uint64_t)w->len) {
             if (v->loops != 0) {
                 if (v->loops > 0)
                     v->loops--;
@@ -167,23 +168,22 @@ static int voice_mix(Voice *v, float *out, int frames, float gain)
             break;
         }
         uint32_t frac = v->pos & 0xffff;
-        int s0 = w->pcm[idx], s1 = idx + 1 < (uint32_t)w->len ? w->pcm[idx + 1] : s0;
+        int s0 = w->pcm[idx], s1 = idx + 1 < (uint64_t)w->len ? w->pcm[idx + 1] : s0;
         float s = (s0 + (s1 - s0) * (frac / 65536.0f)) / 32768.0f * gain;
         out[done * 2] += s;
         out[done * 2 + 1] += s;
         v->pos += v->step;
         done++;
     }
-    return v->wave != NULL;
 }
 
 /* --- music ------------------------------------------------------------------------------------ */
 
 static tsf *sf;                 /* the SoundFont synthesizer, if there is a SoundFont */
 
-static OplMusic *opl;          /* the OPL3 player, used when there is no SoundFont */
+static OplMusic *opl;           /* the OPL3 player, used when there is no SoundFont */
 
-/* the song being played */
+/* an open song (MCI device) */
 typedef struct {
     char alias[32];
     char file[64];
@@ -195,7 +195,7 @@ typedef struct {
     double ms;                  /* position */
     int playing;
     HWND notify;
-    int ended;                  /* reached the end: notify from the game thread */
+    int ended;                  /* reached the end: w16_music_poll() notifies the game */
     int open;
 } Song;
 
@@ -269,7 +269,7 @@ static void audio_cb(void *ud, Uint8 *stream, int bytes)
             }
         } else if (opl && opl_song && opl_song->playing) {
             opl_render(opl, oplbuf, (unsigned)n);
-            float g = mu * 0.55f / 32768.0f;   /* the chip alone reaches full scale: room for effects */
+            float g = mu * 0.55f / 32768.0f;   /* the chip reaches full scale: leave room for effects */
             for (int i = 0; i < n * 2; i++)
                 mixbuf[i] += oplbuf[i] * g;
             if (opl_at_end(opl)) {
@@ -320,7 +320,6 @@ BOOL sndPlaySound(LPCSTR sound, UINT flags)
     voice_start(v, w, (flags & SND_LOOP) ? -1 : 0);
     unlock();
     if (!(flags & SND_ASYNC) && dev) {
-        /* synchronous: wait for it to finish */
         for (;;) {
             lock();
             int busy = v->wave != NULL;
@@ -347,7 +346,6 @@ static struct w16_object mixer_session = {K_MIXER};
 static int channel_open[8];
 
 HWAVEMIX WaveMixInit(void) { return dev ? (HWAVEMIX)&mixer_session : NULL; }
-HWAVEMIX WaveMixConfigureInit(void *config) { (void)config; return WaveMixInit(); }
 UINT WaveMixActivate(HWAVEMIX mix, BOOL activate) { (void)mix; (void)activate; return 0; }
 void WaveMixPump(void) {}
 
@@ -586,7 +584,7 @@ DWORD mciSendString(LPCSTR cmd, LPSTR ret, UINT retsize, HWND notify)
                     tsf_reset(sf);
                     tsf_channel_set_bank_preset(sf, 9, 128, 0);
                 } else if (opl) {
-                    /* the player has no seek; "from" is always 0 in the game */
+                    /* no seeking, but "from" is always 0 in the game */
                     if (opl_song == s)
                         opl_rewind(opl);
                     else if (opl_load(opl, s->mid, s->midsize))
@@ -716,4 +714,73 @@ void w16_sound_quit(void)
     dev = 0;
     opl_free(opl);
     opl = NULL;
+    tsf_close(sf);
+    sf = NULL;
+}
+
+/* --- save states (state.c) --------------------------------------------------------------------
+ * Which songs are open and playing. Loading changes the music only if this differs, so rewinding
+ * does not restart it every tick. A changed song starts from its beginning. */
+
+typedef struct {
+    int32_t open, playing, notify;
+    char alias[32];
+    char file[64];
+} SavedSong;
+
+static void saved_songs(SavedSong out[NSONGS])
+{
+    memset(out, 0, sizeof(SavedSong) * NSONGS);
+    lock();
+    for (int i = 0; i < NSONGS; i++) {
+        const Song *s = &songs[i];
+        if (!s->open)
+            continue;
+        out[i].open = 1;
+        out[i].playing = s->playing || s->ended;
+        out[i].notify = s->notify != NULL;
+        memcpy(out[i].alias, s->alias, sizeof out[i].alias);
+        memcpy(out[i].file, s->file, sizeof out[i].file);
+    }
+    unlock();
+}
+
+void w16_music_state_save(StateOut *o)
+{
+    SavedSong ss[NSONGS];
+    saved_songs(ss);
+    state_put(o, ss, sizeof ss);
+}
+
+void w16_music_state_load(StateIn *in)
+{
+    SavedSong want[NSONGS], now[NSONGS];
+    state_get(in, want, sizeof want);
+    if (in->bad || in->dry)
+        return;
+    saved_songs(now);
+    if (!memcmp(want, now, sizeof want))
+        return;
+    /* close quietly: the game did not stop them, so it gets no notification */
+    lock();
+    for (int i = 0; i < NSONGS; i++) {
+        songs[i].notify = NULL;
+        if (songs[i].open)
+            song_close(&songs[i]);
+    }
+    synth_all_off();
+    unlock();
+    for (int i = 0; i < NSONGS; i++) {
+        if (!want[i].open)
+            continue;
+        want[i].alias[sizeof want[i].alias - 1] = 0;
+        want[i].file[sizeof want[i].file - 1] = 0;
+        char cmd[160];
+        snprintf(cmd, sizeof cmd, "open %s type sequencer alias %s", want[i].file, want[i].alias);
+        mciSendString(cmd, NULL, 0, NULL);
+        if (want[i].playing) {
+            snprintf(cmd, sizeof cmd, "play %s from 0%s", want[i].alias, want[i].notify ? " notify" : "");
+            mciSendString(cmd, NULL, 0, want[i].notify ? (HWND)w16_main_window() : NULL);
+        }
+    }
 }
