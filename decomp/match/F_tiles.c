@@ -1,36 +1,6 @@
 /* F_tiles.c: the tiles, the palette, the saved games and the music (matching build). See
  * src/wap/F_tiles.c for what each function does. */
-#define WAP_TileRect WAP_TileRect_mm16    /* mm16.h has near RECT pointers: they are far */
-#define WAP_AddPat WAP_AddPat_mm16        /* mm16.h has int x, y: they are unsigned (mul, not imul) */
-#define WAP_LadderAt WAP_LadderAt_mm16    /* mm16.h has int *outx: it is far */
-#define WAP_OnFloor WAP_OnFloor_mm16
-#define WAP_HitWallRight WAP_HitWallRight_mm16
-#define WAP_HitWallLeft WAP_HitWallLeft_mm16
-#define WAP_HitCeiling WAP_HitCeiling_mm16
-#define WAP_ClimbUp WAP_ClimbUp_mm16
-#define WAP_ClimbDown WAP_ClimbDown_mm16
-#define WAP_OnPlatform WAP_OnPlatform_mm16
 #include "mm16.h"
-#undef WAP_TileRect
-#undef WAP_AddPat
-#undef WAP_LadderAt
-#undef WAP_OnFloor
-#undef WAP_HitWallRight
-#undef WAP_HitWallLeft
-#undef WAP_HitCeiling
-#undef WAP_ClimbUp
-#undef WAP_ClimbDown
-#undef WAP_OnPlatform
-BOOL WAP_OnFloor(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);
-BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx);
-BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx);
-BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);
-BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);
-BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);
-BOOL WAP_OnPlatform(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);
-BOOL WAP_LadderAt(WAP FAR *w, int x, int y, int FAR *outx);
-WAPPAT FAR *WAP_AddPat(WAP FAR *w, unsigned x, unsigned y, int image, int frame);
-void WAP_TileRect(WAP FAR *w, int x, int y, const RECT FAR *tilerect, RECT FAR *out);
 #include <string.h>
 #include <stdio.h>
 #include <mmsystem.h>
@@ -66,7 +36,28 @@ extern char g_fancyWipesB;          /* = g_fancyWipes: this module compares it a
     t = &(w)->tiles[(w)->rooms[(w)->room - 1].tile_map[(unsigned)ty_ / (w)->tile_height * (w)->map_cols + (unsigned)tx_ / (w)->tile_width] - 1]; \
 }
 
-/* differs (first draft, not worked on): 1431 bytes against 1428. */
+/* The same with the clamped coordinates in the function's own tx, ty. */
+#define TILE_AT2(t, w, x0, y0) { \
+    ty = (y0); tx = (x0); \
+    if (tx < 0) tx = 0; \
+    if (ty < 0) ty = 0; \
+    if (!((w)->width > tx)) tx = (w)->width - 1; \
+    if (!((w)->height > ty)) ty = (w)->height - 1; \
+    t = &(w)->tiles[(w)->rooms[(w)->room - 1].tile_map[(unsigned)ty / (w)->tile_height * (w)->map_cols + (unsigned)tx / (w)->tile_width] - 1]; \
+}
+
+/* TILE_AT2 with tx set first. */
+#define TILE_AT2X(t, w, x0, y0) { \
+    tx = (x0); ty = (y0); \
+    if (tx < 0) tx = 0; \
+    if (ty < 0) ty = 0; \
+    if (!((w)->width > tx)) tx = (w)->width - 1; \
+    if (!((w)->height > ty)) ty = (w)->height - 1; \
+    t = &(w)->tiles[(w)->rooms[(w)->room - 1].tile_map[(unsigned)ty / (w)->tile_height * (w)->map_cols + (unsigned)tx / (w)->tile_width] - 1]; \
+}
+
+/* differs: state 5 keeps spr->height in fally first (a dead store) and multiplies with mul; from
+ * there on the original keeps y in di and x in its parameter slot (this the other way round). */
 /* 1:92f2 */
 int WAP_MoveInRoom(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y)
 {
@@ -75,13 +66,20 @@ int WAP_MoveInRoom(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y)
     unsigned fall;
 
     spr->move_flags &= ~0x40;
-    if (((spr->move_flags & 1) && spr->state != 6 &&
-         WAP_LadderAt(w, spr->x, spr->y - ((unsigned)spr->height >> 1) + spr->body_top + 1, &ladderx)) ||
-        ((spr->move_flags & 8) && spr->state != 6 &&
-         WAP_LadderAt(w, spr->x, spr->y - ((unsigned)spr->height >> 1) + spr->body_bottom + 2, &ladderx))) {
-        spr->state = 6;
-        spr->x = ladderx;
-        return 1;
+    if ((spr->move_flags & 1) && spr->state != 6) {
+        int px_ = spr->x, top_ = spr->y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
+        if (WAP_LadderAt(w, px_, top_, &ladderx))
+            goto ladder;
+    }
+    if ((spr->move_flags & 8) && spr->state != 6) {
+        int px_ = spr->x, top_ = spr->y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
+        int bottom_ = top_ - spr->body_top + spr->body_bottom;
+        if (WAP_LadderAt(w, px_, bottom_ + 1, &ladderx)) {
+ladder:
+            spr->state = 6;
+            spr->x = ladderx;
+            return 1;
+        }
     }
     if ((spr->move_flags & 0x10) && spr->state == 2) {
         if (!WAP_HitWallRight(w, spr, x, y, &side))
@@ -113,10 +111,10 @@ int WAP_MoveInRoom(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y)
             spr->fall_step = 0;
         }
         if (!WAP_HitCeiling(w, spr, x, y, &floory)) {
+            y = floory;
             spr->state = 5;
             spr->fall_count = 0;
             spr->fall_step = 0;
-            y = floory;
         }
         spr->x = x;
         spr->y = y;
@@ -132,7 +130,7 @@ int WAP_MoveInRoom(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y)
                 jumpend = 1;
         } else {
             y -= spr->jump_rise;
-            if (spr->jump_count > spr->jump_len)
+            if ((unsigned)spr->jump_count > (unsigned)spr->jump_len)
                 jumpend = 1;
         }
         if (!WAP_HitCeiling(w, spr, spr->x, y, &floory)) {
@@ -251,44 +249,56 @@ BOOL WAP_LadderAt(WAP FAR *w, int x, int y, int FAR *outx)
     return 1;
 }
 
-/* differs (first draft): 582 bytes against 1006; the original seems to write the two foot
- * points out one after the other (no px[] loop), as 1:a35e does. */
+/* TILE_AT with the x copy set first. */
+#define TILE_AT_XY(t, w, x0, y0) { \
+    int tx_ = (x0), ty_ = (y0); \
+    if (tx_ < 0) tx_ = 0; \
+    if (ty_ < 0) ty_ = 0; \
+    if (!((w)->width > tx_)) tx_ = (w)->width - 1; \
+    if (!((w)->height > ty_)) ty_ = (w)->height - 1; \
+    t = &(w)->tiles[(w)->rooms[(w)->room - 1].tile_map[(unsigned)ty_ / (w)->tile_height * (w)->map_cols + (unsigned)tx_ / (w)->tile_width] - 1]; \
+}
+
+/* One foot point: the solid rectangle, or the top of a ladder (no ladder in the tile above).
+ * Written twice; the hits are merged into the first copy. */
+#define FLOOR_TEST(X, Y) { \
+    int cx_ = (X), cy_ = (Y); \
+    TILE_AT2(t, w, cx_, cy_); \
+    if (t->flags & 2) { \
+        WAP_TileRect(w, cx_, cy_, &t->solid, &r); \
+        if (r.left <= cx_ && r.right >= cx_ && cy_ >= r.top && cy_ <= r.bottom) { \
+            *outy = r.top - ((unsigned)spr->height >> 1) - 1; \
+            return 1; \
+        } \
+    } \
+    if (t->flags & 4) { \
+        WAP_TileRect(w, cx_, cy_, &t->ladder, &r); \
+        if (r.left <= cx_ && r.right >= cx_ && cy_ >= r.top && cy_ <= r.bottom) { \
+            TILE_AT_XY(t, w, cx_, cy_ - w->tile_height); \
+            if (!(t->flags & 4)) { \
+                *outy = r.top - ((unsigned)spr->height >> 1) - 1; \
+                return 1; \
+            } \
+        } \
+    } \
+}
 /* 1:9990 */
 BOOL WAP_OnFloor(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
 {
-    int px[2];
-    int py;
+    int px0, px1, foot;
     WAPTILE FAR *t;
-    WAPTILE FAR *above;
     RECT r;
-    int i;
+    int tx, ty;
 
-    px[0] = x - ((unsigned)spr->width >> 2) + 1;
-    px[1] = ((unsigned)spr->width >> 2) + x - 1;
-    py = y - ((unsigned)spr->height >> 1) + spr->body_bottom + 1 + 1;
+    px0 = x - ((unsigned)spr->width >> 2) + 1;
+    px1 = ((unsigned)spr->width >> 2) + x - 1;
+    foot = y - ((unsigned)spr->height >> 1) + spr->body_bottom + 1;
     *outy = y;
     if (WAP_OnPlatform(w, spr, x, y, outy))
         return 1;
-    for (i = 0; i < 2; i++) {
-        TILE_AT(t, w, px[i], py);
-        if (t->flags & 2) {
-            WAP_TileRect(w, px[i], py, &t->solid, &r);
-            if (r.left <= px[i] && r.right >= px[i] && r.top <= py && r.bottom >= py)
-                goto found;
-        }
-        if (t->flags & 4) {
-            WAP_TileRect(w, px[i], py, &t->ladder, &r);
-            if (r.left <= px[i] && r.right >= px[i] && r.top <= py && r.bottom >= py) {
-                TILE_AT(above, w, px[i], py - w->tile_height);
-                if (!(above->flags & 4))
-                    goto found;
-            }
-        }
-    }
+    FLOOR_TEST(px0, foot + 1);
+    FLOOR_TEST(px1, foot + 1);
     return 0;
-found:
-    *outy = r.top - ((unsigned)spr->height >> 1) - 1;
-    return 1;
 }
 
 /* 1:9d7e */
@@ -388,15 +398,13 @@ void WAP_TileRect(WAP FAR *w, int x, int y, const RECT FAR *tilerect, RECT FAR *
     }
 }
 
-/* differs (6 bytes): in the rectangle test the original loads r.top / r.bottom into ax and
- * compares the locals bottom / top with it; this loads the locals. Operand order and negated forms
- * of the test all compile the same here. */
+/* r declared first: in a compare of a local with r.top, the variable declared first is loaded. */
 /* 1:a056 */
 BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx)
 {
+    RECT r;
     int top, bottom, px, row, last;
     WAPTILE FAR *t;
-    RECT r;
 
     top = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
     bottom = top - spr->body_top + spr->body_bottom;
@@ -426,15 +434,12 @@ BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *out
     return 1;
 }
 
-/* differs (6 bytes): in the rectangle test the original loads r.top / r.bottom into ax and
- * compares the locals bottom / top with it; this loads the locals. Operand order and negated forms
- * of the test all compile the same here. */
 /* 1:a1dc */
 BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx)
 {
+    RECT r;
     int top, bottom, px, row, last;
     WAPTILE FAR *t;
-    RECT r;
 
     top = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
     bottom = top - spr->body_top + spr->body_bottom;
@@ -464,26 +469,37 @@ BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx
     return 1;
 }
 
-/* differs (first draft): 328 bytes against 546; the original has the tile test written out
- * twice (TileRect called at a462 and a55a), no loop over px[]. */
+/* The two points are tested one after the other: a block with its own copies of the point, and
+ * the clamped tile coordinates in function-level tx, ty (TILE_AT2). */
 /* 1:a35e */
 BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
 {
-    int px[2];
-    int py;
+    int px0, px1, top;
     WAPTILE FAR *t;
     RECT r;
-    int i;
+    int tx, ty;
 
-    px[0] = x - ((unsigned)spr->width >> 2);
-    px[1] = ((unsigned)spr->width >> 2) + x;
-    py = y - ((unsigned)spr->height >> 1) + spr->body_top + 1 - 1;
+    px0 = x - ((unsigned)spr->width >> 2);
+    px1 = ((unsigned)spr->width >> 2) + x;
+    top = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
     *outy = y;
-    for (i = 0; i < 2; i++) {
-        TILE_AT(t, w, px[i], py);
+    {
+        int cx_ = px0, cy_ = top - 1;
+        TILE_AT2(t, w, cx_, cy_);
         if ((t->flags & 2) && !(t->flags & 0x40)) {
-            WAP_TileRect(w, px[i], py, &t->solid, &r);
-            if (r.left <= px[i] && r.right >= px[i] && r.top <= py && r.bottom >= py) {
+            WAP_TileRect(w, cx_, cy_, &t->solid, &r);
+            if (cx_ >= r.left && cx_ <= r.right && r.top <= cy_ && r.bottom >= cy_) {
+                *outy = ((unsigned)spr->height >> 1) + r.bottom;
+                return 0;
+            }
+        }
+    }
+    {
+        int cx_ = px1, cy_ = top - 1;
+        TILE_AT2(t, w, cx_, cy_);
+        if ((t->flags & 2) && !(t->flags & 0x40)) {
+            WAP_TileRect(w, cx_, cy_, &t->solid, &r);
+            if (r.left <= cx_ && r.right >= cx_ && r.top <= cy_ && r.bottom >= cy_) {
                 *outy = ((unsigned)spr->height >> 1) + r.bottom;
                 return 0;
             }
@@ -492,48 +508,50 @@ BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
     return 1;
 }
 
-/* differs (first draft, not worked on): 810 bytes against 816. */
+/* differs (6 bytes): in the else branch the original keeps ty at bp-2 and t at bp-6 (blocks 1
+ * and 2 have ty at bp-6, t at bp-4); every other byte is the same. x goes through a copy px. */
 /* 1:a580 */
 BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
 {
-    int py, feet;
-    int found;
-    WAPTILE FAR *t;
     RECT r, r2;
+    int py;
+    int found;
+    int tx, ty;
+    int px;
+    WAPTILE FAR *t;
 
-    found = 0;
     *outy = y;
+    px = x;
     py = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
-    TILE_AT(t, w, x, py);
+    found = 0;
+    TILE_AT(t, w, px, py);
     if (t->flags & 4) {
-        WAP_TileRect(w, x, py, &t->ladder, &r);
-        if (r.bottom >= py && r.top <= py && r.left <= x && r.right >= x)
+        WAP_TileRect(w, px, py, &t->ladder, &r);
+        if (r.bottom >= py && r.top <= py && r.left <= px && r.right >= px)
             found = 1;
     }
     if (t->flags & 2) {
-        WAP_TileRect(w, x, py, &t->solid, &r);
-        if (r.bottom >= py && r.top <= py && r.left <= x && r.right >= x)
+        WAP_TileRect(w, px, py, &t->solid, &r);
+        if (r.bottom >= py && r.top <= py && r.left <= px && r.right >= px)
             py = r.bottom + 1;
     }
-    py = py + spr->height - 1;
-    TILE_AT(t, w, x, py);
+    py += spr->height - 1;
+    TILE_AT2(t, w, px, py);
     if (t->flags & 4) {
-        WAP_TileRect(w, x, py, &t->ladder, &r);
-        feet = py;
-        if (r.bottom >= py && r.top <= py && r.left <= x && r.right >= x) {
+        WAP_TileRect(w, px, py, &t->ladder, &r);
+        if (r.bottom >= py && r.top <= py && r.left <= px && r.right >= px)
             found = 1;
-        } else if (r.top > py && r.left <= x && r.right >= x) {
-            feet = r.top - 1;
+        else if (r.top > py && r.left <= px && r.right >= px) {
+            py = r.top - 1;
             spr->state = 2;
             found = 1;
         }
     } else {
-        feet = py;
-        TILE_AT(t, w, x, w->tile_height + feet);
+        TILE_AT2X(t, w, px, w->tile_height + py);
         if (t->flags & 4) {
-            WAP_TileRect(w, x, feet, &t->ladder, &r2);
-            if (r2.left <= x && r2.right >= x) {
-                feet = w->tile_height + r2.top - 1;
+            WAP_TileRect(w, px, py, &t->ladder, &r2);
+            if (r2.left <= px && r2.right >= px) {
+                py = w->tile_height + r2.top - 1;
                 spr->state = 2;
                 found = 1;
             }
@@ -542,40 +560,47 @@ BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
     if (!found)
         spr->state = 5;
     else
-        *outy = feet - ((unsigned)spr->height >> 1);
+        *outy = py - ((unsigned)spr->height >> 1);
     return 1;
 }
 
-/* differs (first draft, not worked on): 603 bytes against 654. */
+/* x goes through a copy px (set after *outy), which puts y and py in cx as the original does. */
 /* 1:a8b0 */
 BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
 {
+    RECT r, r2;
     int py;
-    int found, on;
+    int found;
+    int px;
     WAPTILE FAR *t;
-    RECT r;
 
-    found = 0;
     *outy = y;
+    px = x;
     py = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
-    TILE_AT(t, w, x, py);
+    found = 0;
+    TILE_AT(t, w, px, py);
     if (t->flags & 4) {
-        WAP_TileRect(w, x, py, &t->ladder, &r);
-        if (py <= r.bottom && py >= r.top && r.left <= x && r.right >= x)
+        WAP_TileRect(w, px, py, &t->ladder, &r);
+        if (py <= r.bottom && py >= r.top && r.left <= px && r.right >= px)
             found = 1;
     }
-    py = py + spr->height - 1;
-    TILE_AT(t, w, x, py);
-    on = 0;
+    py += spr->height - 1;
+    TILE_AT(t, w, px, py);
     if (t->flags & 4) {
-        WAP_TileRect(w, x, py, &t->ladder, &r);
-        on = py <= r.bottom && py >= r.top && r.left <= x && r.right >= x;
-    }
-    if (on) {
-        found = 1;
+        WAP_TileRect(w, px, py, &t->ladder, &r);
+        if (py <= r.bottom && py >= r.top && r.left <= px && r.right >= px)
+            found = 1;
+        else if (t->flags & 2) {
+            WAP_TileRect(w, px, py, &t->solid, &r2);
+            if (py >= r2.top && r2.left <= px && r2.right >= px) {
+                py = r2.top - 1;
+                spr->state = 2;
+                found = 1;
+            }
+        }
     } else if (t->flags & 2) {
-        WAP_TileRect(w, x, py, &t->solid, &r);
-        if (py >= r.top && r.left <= x && r.right >= x) {
+        WAP_TileRect(w, px, py, &t->solid, &r);
+        if (py >= r.top && r.left <= px && r.right >= px) {
             py = r.top - 1;
             spr->state = 2;
             found = 1;
@@ -588,46 +613,42 @@ BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
     return 1;
 }
 
-/* differs (first draft): 326 bytes against 492; probably the class 2 / class 3 loop is written
- * out twice in the original. */
+/* The class 2 and class 3 loops are one macro written twice, each with its own pl, pt and the
+ * whole hit (the two copies of it are merged); x goes through a copy px. */
+#define PLATFORM_LOOP(list, size) { \
+    int pl, pt; \
+    p = (list); \
+    for (i = 0; i < (size); i++, p++) { \
+        if (p->id != -1 && (p->flags & 0x40)) { \
+            pl = p->x - ((unsigned)p->width >> 1) + 1; \
+            pt = p->y - ((unsigned)p->height >> 1) + 1; \
+            if (pl + p->box_left <= px && p->box_right + pl >= px && \
+                p->box_top + pt <= bottom && p->box_bottom + pt >= top && \
+                (int)(pt + p->box_top - ((unsigned)spr->height >> 1) - 1) >= spr->y) { \
+                spr->platform = p; \
+                p->f92 = spr; \
+                spr->move_flags |= 0x40; \
+                *outy = pt + p->box_top - ((unsigned)spr->height >> 1) - 1; \
+                return 1; \
+            } \
+            p->f92 = NULL; \
+        } \
+    } \
+}
 /* 1:ab3e */
 BOOL WAP_OnPlatform(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)
 {
-    int top, bottom, pl, pt, v;
+    int top, bottom;
     WAPSPRITE FAR *p;
-    unsigned i, count;
-    int cls;
+    unsigned i;
+    int px;
 
     *outy = y;
     top = y - ((unsigned)spr->height >> 1) + spr->body_top + 1;
+    px = x;
     bottom = top - spr->body_top + spr->body_bottom + 1;
-    for (cls = 0; cls < 2; cls++) {
-        if (cls == 0) {
-            p = w->class2_sprites;
-            count = w->class2_size;
-        } else {
-            p = w->class3_sprites;
-            count = w->class3_size;
-        }
-        for (i = 0; i < count; i++, p++) {
-            if (p->id == -1 || !(p->flags & 0x40))
-                continue;
-            pl = p->x - ((unsigned)p->width >> 1) + 1;
-            pt = p->y - ((unsigned)p->height >> 1) + 1;
-            if (pl + p->box_left <= x && p->box_right + pl >= x &&
-                p->box_top + pt <= bottom && p->box_bottom + pt >= top) {
-                v = pt + p->box_top - ((unsigned)spr->height >> 1) - 1;
-                if (v >= spr->y) {
-                    spr->platform = p;
-                    p->f92 = spr;
-                    spr->move_flags |= 0x40;
-                    *outy = v;
-                    return 1;
-                }
-            }
-            p->f92 = NULL;
-        }
-    }
+    PLATFORM_LOOP(w->class2_sprites, w->class2_size);
+    PLATFORM_LOOP(w->class3_sprites, w->class3_size);
     return 0;
 }
 
@@ -782,7 +803,9 @@ BOOL WAP_Remap16(WAP FAR *w)
 }
 
 /* differs: only the frame, enter 0x920 in the original (10 bytes more locals, below the palette
- * buffer and never used by the code); unused locals here are dropped. */
+ * buffer and never used by the code); unused locals here are dropped. Tried in round 2: unused,
+ * dead-stored, unreachable and block-scoped arrays, structs and ints; none takes stack space
+ * without also adding code. */
 /* 1:b1d4 */
 BOOL WAP_IdentityPal(WAP FAR *w)
 {
@@ -840,7 +863,9 @@ BOOL WAP_IdentityPal(WAP FAR *w)
 }
 
 /* differs: the first slot test is cmp ax,0xffff in the original, inc ax here (2 bytes); the rest
- * is the same. The index loop compiles to the pointer and down counter of the original. */
+ * is the same. The index loop compiles to the pointer and down counter of the original. Tried in
+ * round 2: 0xffff, (unsigned)/(WORD)/long casts, ~0, a local copy, operand order: all inc ax;
+ * (BYTE)-1 gives cmp ax,0xff and (unsigned)slot >= 0xffff gives cmp ax,0xffff but jae. */
 /* 1:b3cc */
 BOOL WAP_RemapImages(WAP FAR *w)
 {
@@ -1119,8 +1144,7 @@ int Save_AskSaveSlot(HWND hwnd, HINSTANCE inst)
     return g_saveSlot;
 }
 
-/* differs: the original compares the 8 bytes with a plain repe cmpsb (xor ax,ax first); memcmp,
- * _fmemcmp and strcmp all compile to the cmpsw-then-cmpsb form here. Source still to be found. */
+/* strcmp, not memcmp: the inline strcmp with a constant string is the plain repe cmpsb. */
 /* 1:ba58 */
 int Save_AskRestoreSlot(HWND hwnd, HINSTANCE inst)
 {
@@ -1130,7 +1154,7 @@ int Save_AskRestoreSlot(HWND hwnd, HINSTANCE inst)
         return 0;
     DialogBox(inst, "RESTOREGAME", hwnd, (DLGPROC)proc);
     FreeProcInstance(proc);
-    if (memcmp(g_gsf.slots[g_saveSlot - 1].name, "(empty)", 8) == 0)
+    if (!strcmp(g_gsf.slots[g_saveSlot - 1].name, "(empty)"))
         return 0;
     return g_saveSlot;
 }
@@ -1230,14 +1254,12 @@ BOOL Save_StoreSlot(int slot)
     return 1;
 }
 
-/* differs: the original compares the 8 bytes with a plain repe cmpsb (xor ax,ax first); memcmp,
- * _fmemcmp and strcmp all compile to the cmpsw-then-cmpsb form here. Source still to be found. */
 /* 1:bc9e */
 BOOL Save_LoadSlot(int slot)
 {
     if (--slot < 0 || slot >= 10)
         return 0;
-    if (memcmp(g_gsf.slots[slot].name, "(empty)", 8) == 0)
+    if (!strcmp(g_gsf.slots[slot].name, "(empty)"))
         return 0;
     _fmemcpy(g_player, &g_gsf.slots[slot].player, sizeof(WAPSPRITE));
     PlayerInit(g_player);

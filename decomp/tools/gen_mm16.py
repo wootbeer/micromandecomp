@@ -41,7 +41,13 @@ FIELD_TYPES = {
     ('WAP', 'page1'): 'BYTE _huge *',           # __AHINCR arithmetic
     ('WAP', 'page2'): 'BYTE _huge *',
     ('WAPIMAGE', 'data'): 'BYTE _huge *',
+    ('WAP', 'f262c'): 'HPALETTE',               # zeroed with f262a as one 32-bit store (InitPages)
 }
+
+# globals whose 16-bit type is not what data.h's suggests (none yet: g_inGame, g_demoRunning,
+# g_titleShowing, g_noGame and g_musicPokesEnding match in H_wndproc only as unsigned but in
+# I_player only as int, so H_wndproc overrides them itself; see docs/MATCHING.md)
+EXTERN_TYPES = {}
 
 FIELD = re.compile(r'^\s+((?:const\s+)?[A-Za-z_]\w*)\s*(\*?)\s*(\w+)\s*(?:\[([^\]]+)\])?\s*;\s*/\*\s*([0-9A-Fa-f]+)\b')
 
@@ -82,17 +88,14 @@ def emit(name, fields):
             lines.append(f'    /* {field} ({typ}) is the fields that follow */')
             continue
         n = count or 1
-        if field in over:
-            t = over[field]
-            lines.append(f'    {t} {field};'.replace('* ', '*'))
-            at = nxt
-            continue
         if ptr:
             ctype, csize = (SCALAR.get(typ, (typ, 0))[0] + ' FAR *'), 4
         elif typ in SCALAR:
             ctype, csize = SCALAR[typ][0] + ' ', SCALAR[typ][1]
         else:
             ctype, csize = None, 0
+        if field in over:                             # the type changes, the size does not
+            ctype = over[field] + ' '
         if ctype and csize * n == span:
             arr = f'[{count if isinstance(count, int) and count < 10 else hex(count)}]' if count else ''
             lines.append(f'    {ctype}{field}{arr};'.replace('* ', '*'))
@@ -114,7 +117,9 @@ def generate():
     recs = records(open(SRC).read())
     out = ['/* wap16.h: the WAP engine\'s records with the original\'s 16-bit layout, for the matching',
            ' * build. Written by decomp/tools/gen_mm16.py from src/wap/wap.h: do not edit. */',
-           '#ifndef WAP16_H', '#define WAP16_H', '', '#include <windows.h>', '',
+           '#ifndef WAP16_H', '#define WAP16_H', '',
+           '/* the original was built with STRICT handle types */',
+           '#ifndef STRICT', '#define STRICT', '#endif', '#include <windows.h>', '',
            '#pragma pack(1)', '']
     for name in SIZES:
         out.append(f'typedef struct {name} {name};')
@@ -182,7 +187,11 @@ def externs(path):
     for line in open(path):
         m = re.match(r'^extern (.*?);\s*(/\*.*\*/)?', line)
         if m:
-            out.append(f'extern {to16(m.group(1))};')
+            decl = to16(m.group(1))
+            name = re.search(r'(\w+)\s*(?:\[[^\]]*\])?$', decl).group(1)
+            if name in EXTERN_TYPES:
+                decl = f'{EXTERN_TYPES[name]} {name}'
+            out.append(f'extern {decl};')
     return out
 
 
@@ -222,7 +231,10 @@ def generate2():
            '#define WMIX_MEMORY 0x0004', '',
            '/* the timer in MICRO1.DLL */',
            'BOOL FAR PASCAL TIMER_INIT(UINT ms, UINT msg, HWND hwnd);',
-           'void FAR PASCAL TIMER_DONE(void);', '',
+           'void FAR PASCAL TIMER_DONE(void);',
+           'UINT FAR PASCAL TIMER_GETMIN(void);',
+           '/* GTIMER.DLL */',
+           'BOOL FAR PASCAL TIMER_EXIST(void);', '',
            '#define TBL_END ((int)0xDCBA)', '',
            '/* the engine */']
     out += prototypes(SRC)

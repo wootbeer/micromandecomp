@@ -1,32 +1,36 @@
 /* A_pages.c: pages and pats (matching build). See src/wap/A_pages.c. */
 #include "mm16.h"
 
-/* differs: a first draft from the port (DWORD row offsets, the colour tables); not worked on */
+/* differs: the shape is right (DWORD width/height copies, the row offsets as i * width, the
+ * colour loops two words a pass) but the original reloads width into cx and keeps height from
+ * ax, keeps the copies for page 2 in registers, multiplies through push/pop, and its first
+ * colour loop loads i + 1 before i */
 /* 1:0000 */
 BOOL WAP_InitPages(WAP FAR *w, RECT rc, HDC hdc, int arg)
 {
     unsigned width, height;
-    DWORD i, ofs, size;
-    DWORD FAR *row;
+    DWORD i, size;
+    DWORD dw, dh;
+    LONG lw, lh;
     HGLOBAL mem;
 
     if (w == NULL || hdc == NULL)
-        return FALSE;
+        goto fail;
 
     w->view = rc;
     w->width = rc.right - rc.left + 1;
     w->height = rc.bottom - rc.top + 1;
-    width = w->width;
     height = w->height;
+    width = w->width;
     if (width & 3)
-        return FALSE;
+        goto fail;
     if ((unsigned)w->width > 0x500 || (unsigned)w->height > 0x500)
-        return FALSE;
+        goto fail;
 
     w->hdc = hdc;
     SetMapMode(hdc, MM_TEXT);
     w->f262a = NULL;
-    w->f262c = 0;
+    w->f262c = NULL;
     w->f2632.palNumEntries = 0x100;
     w->f2632.palVersion = 0x300;
     w->stride = w->width;
@@ -34,61 +38,65 @@ BOOL WAP_InitPages(WAP FAR *w, RECT rc, HDC hdc, int arg)
     w->f2622 = arg;
     w->full_redraw = 0;
     w->wipe = 0;
+    lw = width;
+    dw = width;
+    lh = height;
+    dh = height;
 
-    if (height != 0) {
-        ofs = 0;
-        row = &w->row_offset[height - 1];
-        for (i = height; i != 0; i--) {
-            *row-- = ofs;
-            ofs += width;
-        }
-    }
+    for (i = 0; i < height; i++)
+        w->row_offset[height - 1 - i] = i * dw;
 
     w->page1_info.biSize = 0x28;
-    w->page1_info.biWidth = width;
-    w->page1_info.biHeight = height;
+    w->page1_info.biWidth = lw;
+    w->page1_info.biHeight = lh;
     w->page1_info.biPlanes = 1;
     w->page1_info.biBitCount = 8;
     w->page1_info.biCompression = BI_RGB;
-    w->page1_info.biSizeImage = (DWORD)width * height;
+    w->page1_info.biSizeImage = dw * dh;
     w->page1_info.biXPelsPerMeter = 100;
     w->page1_info.biYPelsPerMeter = 100;
     w->page1_info.biClrUsed = 0x100;
     w->page1_info.biClrImportant = 0;
 
     w->page2_info.biSize = 0x28;
-    w->page2_info.biWidth = width;
-    w->page2_info.biHeight = height;
+    w->page2_info.biWidth = lw;
+    w->page2_info.biHeight = lh;
     w->page2_info.biPlanes = 1;
     w->page2_info.biBitCount = 8;
     w->page2_info.biCompression = BI_RGB;
-    w->page2_info.biSizeImage = (DWORD)width * height;
+    w->page2_info.biSizeImage = dw * dh;
     w->page2_info.biXPelsPerMeter = 100;
     w->page2_info.biYPelsPerMeter = 100;
     w->page2_info.biClrUsed = 0x100;
     w->page2_info.biClrImportant = 0;
 
-    size = (DWORD)width * ((DWORD)height + 1);
+    size = dw * (dh + 1);
     mem = GlobalAlloc(GMEM_MOVEABLE, size);
     if (mem == NULL)
-        return FALSE;
+        goto fail;
     w->page1 = (BYTE FAR *)GlobalLock(mem);
     if (w->page1 == NULL)
-        return FALSE;
+        goto fail;
     w->page1_mem = mem;
     mem = GlobalAlloc(GMEM_MOVEABLE, size);
     if (mem == NULL)
-        return FALSE;
+        goto fail;
     w->page2 = (BYTE FAR *)GlobalLock(mem);
     if (w->page2 == NULL)
-        return FALSE;
+        goto fail;
     w->page2_mem = mem;
 
-    for (i = 0; i < 0x100; i++)
+    for (i = 0; i < 0x100; i += 2) {
         ((WORD FAR *)(&w->page1_info + 1))[(unsigned)i] = (WORD)i;
-    for (i = 0; i < 0x100; i++)
+        ((WORD FAR *)(&w->page1_info + 1))[(unsigned)i + 1] = (WORD)i + 1;
+    }
+    for (i = 0; i < 0x100; i += 2) {
         ((WORD FAR *)(&w->page2_info + 1))[(unsigned)i] = (WORD)i;
+        ((WORD FAR *)(&w->page2_info + 1))[(unsigned)i + 1] = (WORD)i + 1;
+    }
     return TRUE;
+fail:
+    return FALSE;
 }
 
 /* differs: the original keeps w in di but `bits` in [bp-4] (page stays live in si); here bits
@@ -273,7 +281,158 @@ fail:
     return FALSE;
 }
 
-/* 1:0a48: WAP_WipePage, not written yet */
+/* differs: the code is close but the frame is 0x20 (0x1c in the original: its stack slots are
+ * packed differently), effect 2 uses si for b (the original keeps w in si), effects 3, 5 and 6
+ * load width and height in another order, and in 5/6 ch and cw are stored after the pushes */
+/* 1:0a48 */
+BOOL WAP_WipePage(WAP FAR *w, int page, int effect)
+{
+    BYTE FAR *bits;
+    LPBITMAPINFO info;
+    int a, b, n, i, width, height, l, r, t, bm, cw, ch;
+
+#define ROW(y) SetDIBitsToDevice(w->hdc, w->view.left, w->view.top + (y), width, 1, 0, \
+                                 w->height - (y) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
+#define COL(x) SetDIBitsToDevice(w->hdc, w->view.left + (x), w->view.top, 1, height, (x), \
+                                 w->height - height, 0, w->height, bits, info, DIB_PAL_COLORS)
+#define VSEG(x, t, b) SetDIBitsToDevice(w->hdc, w->view.left + (x), w->view.top + (t), 1, ch, (x), \
+                                        w->height - (b) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
+#define HSEG(y, l) SetDIBitsToDevice(w->hdc, w->view.left + (l), w->view.top + (y), cw, 1, (l), \
+                                     w->height - (y) - 1, 0, w->height, bits, info, DIB_PAL_COLORS)
+
+    if (page == 1 || page == 2) {
+        if (effect == 0)
+            return WAP_ShowPage(w, page);
+        if (page == 2) {
+            bits = w->page2;
+            info = (LPBITMAPINFO)&w->page2_info;
+        } else if (page == 1) {
+            bits = w->page1;
+            info = (LPBITMAPINFO)&w->page1_info;
+        } else
+            return TRUE;
+
+        if (effect == 99)
+            effect = rand() % 6 + 1;
+
+        if (effect == 1) {
+            width = w->width;
+            height = w->height;
+            n = (unsigned)height >> 1;
+            a = n - 1;
+            b = n + 1;
+            ROW(n);
+            for (i = 0; i < n; i++) {
+                if (a >= 0)
+                    ROW(a);
+                if (height > b)
+                    ROW(b);
+                if (a > 0)
+                    a--;
+                if (height > b)
+                    b++;
+            }
+        } else if (effect == 2) {
+            width = w->width;
+            height = w->height;
+            b = height - 1;
+            a = 0;
+            for (i = 0; i < height / 2; i++) {
+                if (height > a)
+                    ROW(a);
+                if (b >= 0)
+                    ROW(b);
+                if (height > a)
+                    a++;
+                if (b > 0)
+                    b--;
+            }
+        } else if (effect == 3) {
+            width = w->width;
+            height = w->height;
+            b = width - 1;
+            a = 0;
+            for (i = 0; i < width / 2; i++) {
+                if (width > a)
+                    COL(a);
+                if (b >= 0)
+                    COL(b);
+                if (width > a)
+                    a++;
+                if (b > 0)
+                    b--;
+            }
+        } else if (effect == 4) {
+            width = w->width;
+            height = w->height;
+            n = width / 2;
+            a = n - 1;
+            b = n + 1;
+            COL(n);
+            for (i = 0; i < n; i++) {
+                if (a >= 0)
+                    COL(a);
+                if (width > b)
+                    COL(b);
+                if (a > 0)
+                    a--;
+                if (width - 1 > a)
+                    b++;
+            }
+        } else if (effect == 5) {
+            width = w->width;
+            height = w->height;
+            l = r = width / 2;
+            t = bm = height / 2;
+            for (i = 0; i <= max(width, height); i++) {
+                ch = bm - t + 1;
+                VSEG(l, t, bm);
+                VSEG(r, t, bm);
+                cw = r - l + 1;
+                HSEG(t, l);
+                HSEG(bm, l);
+                if (l > 0)
+                    l--;
+                if (width - 1 > r)
+                    r++;
+                if (t > 0)
+                    t--;
+                if (height - 1 > bm)
+                    bm++;
+            }
+        } else if (effect == 6) {
+            width = w->width;
+            height = w->height;
+            r = width - 1;
+            bm = height - 1;
+            l = 0;
+            t = 0;
+            for (i = 0; i <= max(width, height); i++) {
+                ch = bm - t + 1;
+                VSEG(l, t, bm);
+                VSEG(r, t, bm);
+                cw = r - l + 1;
+                HSEG(t, l);
+                HSEG(bm, l);
+                if (r > 0)
+                    r--;
+                if (width - 1 > l)
+                    l++;
+                if (bm > 0)
+                    bm--;
+                if (height - 1 > t)
+                    t++;
+            }
+        } else
+            return WAP_ShowPage(w, page);
+    }
+    return TRUE;
+
+#undef ROW
+#undef COL
+#undef VSEG
+#undef HSEG
+}
 
 /* 1:11a6 */
 BOOL WAP_SetWipe(WAP FAR *w, int effect)
@@ -305,7 +464,7 @@ BOOL WAP_InitPats(WAP FAR *w, unsigned arg)
 }
 
 /* 1:1226 */
-WAPPAT FAR *WAP_AddPat(WAP FAR *w, int x, int y, int image, int frame)
+WAPPAT FAR *WAP_AddPat(WAP FAR *w, unsigned x, unsigned y, int image, int frame)
 {
     unsigned n;
 

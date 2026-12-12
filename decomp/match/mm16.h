@@ -40,6 +40,9 @@ void FAR PASCAL WaveMixPump(void);
 /* the timer in MICRO1.DLL */
 BOOL FAR PASCAL TIMER_INIT(UINT ms, UINT msg, HWND hwnd);
 void FAR PASCAL TIMER_DONE(void);
+UINT FAR PASCAL TIMER_GETMIN(void);
+/* GTIMER.DLL */
+BOOL FAR PASCAL TIMER_EXIST(void);
 
 #define TBL_END ((int)0xDCBA)
 

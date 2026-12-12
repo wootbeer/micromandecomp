@@ -1,13 +1,7 @@
 /* C_sprites.c: images and sprites (matching build). See src/wap/C_sprites.c for what each
  * function does. */
-#define WAP_MergeRects WAP_MergeRects_near
 #include "mm16.h"
-#undef WAP_MergeRects
 #include <stdlib.h>
-
-/* the header has near pointers; the original passes far ones */
-BOOL WAP_MergeRects(const int FAR *a, unsigned ka, const int FAR *b, unsigned kb, int dx, int dy,
-                    int FAR *out);
 
 #define RANDOM(lo, hi) (rand() % ((hi) - (lo) + 1) + (lo))
 
@@ -24,6 +18,9 @@ typedef struct {
     DWORD size;
 } IMGENTRY;
 
+/* differs: si/di only (the original keeps w in di). An index loop (w->images[i]) puts w in di but
+ * loses the shared eax zero and the bare dec cx loop; a down-counting index loop gets both but
+ * counts bx down from the end; the pointer loop here is the original's shape */
 /* 1:3d26 */
 int WAP_InitImages(WAP FAR *w, int limit)
 {
@@ -46,20 +43,22 @@ int WAP_InitImages(WAP FAR *w, int limit)
     return 1;
 }
 
-/* differs: draft. The original keeps slot in memory (decremented there) and only later in di,
- * and lays out the locals differently (e at bp-4a); not yet worked on */
+/* differs: close. slot is decremented in memory and copied to s (di), and the image is reached as
+ * w->images[s], as in the original. Still different: the original keeps ok in si and the two
+ * table pointers of the loop (&offs[i], &sizes[i]) on the stack, where this build puts &offs[i] in
+ * si and ok in dx; it also stores s to the stack before the loop and caches e.frames for the two
+ * _lread sizes; so the frame differs (0x850, not 0x84c) */
 /* 1:3d7c */
 int WAP_ReadImage(WAP FAR *w, LPCSTR file, unsigned index, unsigned slot)
 {
     IMGENTRY e;
     DWORD offs[256], sizes[256];
     HFILE f = HFILE_ERROR;
-    WAPIMAGE FAR *img;
     HGLOBAL h;
     UINT bytes;
     DWORD at, len, left;
     BYTE _huge *p;
-    unsigned i;
+    unsigned i, s;
     int ok;
 
     if (index == 0)
@@ -72,6 +71,7 @@ int WAP_ReadImage(WAP FAR *w, LPCSTR file, unsigned index, unsigned slot)
         goto fail;
     if (slot > 0x100)
         goto fail;
+    s = slot;
 
     f = _lopen(file, OF_READ);
     if (f == HFILE_ERROR)
@@ -94,45 +94,44 @@ int WAP_ReadImage(WAP FAR *w, LPCSTR file, unsigned index, unsigned slot)
     _lread(f, offs, e.frames << 2);
     _lread(f, sizes, bytes = e.frames << 2);
 
-    img = &w->images[slot];
-    if (img->frame_offset_mem) {
-        GlobalUnlock(img->frame_offset_mem);
-        if (GlobalFree(img->frame_offset_mem))
-            img->frame_offset_mem = 0;
+    if (w->images[s].frame_offset_mem) {
+        GlobalUnlock(w->images[s].frame_offset_mem);
+        if (GlobalFree(w->images[s].frame_offset_mem))
+            w->images[s].frame_offset_mem = 0;
     }
-    if (img->frame_size_mem) {
-        GlobalUnlock(img->frame_size_mem);
-        if (GlobalFree(img->frame_size_mem))
-            img->frame_size_mem = 0;
+    if (w->images[s].frame_size_mem) {
+        GlobalUnlock(w->images[s].frame_size_mem);
+        if (GlobalFree(w->images[s].frame_size_mem))
+            w->images[s].frame_size_mem = 0;
     }
-    if (img->data_mem) {
-        GlobalUnlock(img->data_mem);
-        if (GlobalFree(img->data_mem))
-            img->data_mem = 0;
+    if (w->images[s].data_mem) {
+        GlobalUnlock(w->images[s].data_mem);
+        if (GlobalFree(w->images[s].data_mem))
+            w->images[s].data_mem = 0;
     }
 
     h = GlobalAlloc(GMEM_FIXED, bytes);
     if (!h)
         goto fail;
-    img->frame_offset_mem = h;
-    img->frame_offset = (DWORD FAR *)GlobalLock(h);
-    if (img->frame_offset == NULL)
+    w->images[s].frame_offset_mem = h;
+    w->images[s].frame_offset = (DWORD FAR *)GlobalLock(h);
+    if (w->images[s].frame_offset == NULL)
         goto fail;
 
     h = GlobalAlloc(GMEM_FIXED, bytes);
     if (!h)
         goto fail;
-    img->frame_size_mem = h;
-    img->frame_size = (DWORD FAR *)GlobalLock(h);
-    if (img->frame_size == NULL)
+    w->images[s].frame_size_mem = h;
+    w->images[s].frame_size = (DWORD FAR *)GlobalLock(h);
+    if (w->images[s].frame_size == NULL)
         goto fail;
 
     h = GlobalAlloc(GMEM_FIXED, e.size);
     if (!h)
         goto fail;
-    img->data_mem = h;
-    img->data = (BYTE FAR *)GlobalLock(h);
-    if (img->data == NULL)
+    w->images[s].data_mem = h;
+    w->images[s].data = (BYTE _huge *)GlobalLock(h);
+    if (w->images[s].data == NULL)
         goto fail;
 
     at = 0;
@@ -140,21 +139,22 @@ int WAP_ReadImage(WAP FAR *w, LPCSTR file, unsigned index, unsigned slot)
         len = sizes[i];
         _llseek(f, offs[i], 0);
         left = len;
-        p = (BYTE _huge *)img->data + at;
+        p = w->images[s].data + at;
         while (left > 0x8000) {
-            if (_lread(f, p, 0x8000) != 0x8000) {
-                ok = 0;
-                goto done;
-            }
+            if (_lread(f, p, 0x8000) != 0x8000)
+                goto bad;
             p += 0x8000;
             left -= 0x8000;
         }
-        ok = _lread(f, p, (unsigned)left) == (unsigned)left;
-    done:
+        if (_lread(f, p, (unsigned)left) != (unsigned)left) {
+    bad:
+            ok = 0;
+        } else
+            ok = 1;
         if (!ok)
             goto fail;
-        img->frame_offset[i] = at;
-        img->frame_size[i] = len;
+        w->images[s].frame_offset[i] = at;
+        w->images[s].frame_size[i] = len;
         at += len;
     }
     _lclose(f);
@@ -166,8 +166,8 @@ fail:
     return 0;
 }
 
-/* differs: only the block order: the original puts "ok = 0; if (!ok) return 0" right after the
- * first test and the _lopen/_lclose branch after it (as if the else-branch came first) */
+/* the inner test is "!= HFILE_ERROR" with the error last: that puts the _lopen branch after the
+ * "if (!ok)" test */
 /* 1:4108 */
 int WAP_LoadImage(WAP FAR *w, LPCSTR file)
 {
@@ -179,12 +179,11 @@ int WAP_LoadImage(WAP FAR *w, LPCSTR file)
     if (file[0] == 0) {
         ok = 0;
     } else {
-        f = _lopen(file, OF_READ);
-        if (f == HFILE_ERROR) {
-            ok = 0;
-        } else {
+        if ((f = _lopen(file, OF_READ)) != HFILE_ERROR) {
             _lclose(f);
             ok = 1;
+        } else {
+            ok = 0;
         }
     }
     if (!ok)
@@ -194,7 +193,9 @@ int WAP_LoadImage(WAP FAR *w, LPCSTR file)
     return n;
 }
 
-/* differs: the original keeps n2 in si and h on the stack (frame 0xc); this keeps h in si */
+/* differs: the original keeps h on the stack (frame 0xc) and n2 in si at the start (si is reused
+ * in the loop); this keeps h in si. Tried: declaration order, register, h's type, block-local h,
+ * "if ((h = ...) == 0)", pointer loop, #pragma optimize: nothing moves h out of si */
 /* 1:416e */
 int WAP_InitSprites(WAP FAR *w, unsigned n2, unsigned n1, unsigned n3, unsigned n4, unsigned n5,
                     unsigned n6, unsigned n7, int f85ca)
@@ -239,8 +240,6 @@ fail:
     return 0;
 }
 
-/* flags, draw_flags and obj_flags are written as int: zeroing unsigned and int fields side by
- * side makes the compiler use a second zero register */
 /* 1:432e */
 WAPSPRITE FAR *WAP_AddSprite(WAP FAR *w, SPRITEPROC proc, int f02, int cls)
 {
@@ -286,14 +285,14 @@ WAPSPRITE FAR *WAP_AddSprite(WAP FAR *w, SPRITEPROC proc, int f02, int cls)
             spr->old_left = -1;
             spr->drawn_left = -1;
             spr->clip_left = -1;
-            *(int FAR *)&spr->flags = 0;
-            *(int FAR *)&spr->draw_flags = 0;
+            spr->flags = 0;
+            spr->draw_flags = 0;
             spr->f92 = 0;
             spr->touched_by = 0;
             spr->platform = 0;
             spr->jump_table = 0;
             spr->fall_table = 0;
-            *(int FAR *)&spr->obj_flags = 0;
+            spr->obj_flags = 0;
             return spr;
         }
     }
@@ -377,27 +376,25 @@ int WAP_DelSprite(WAP FAR *w, WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: the original keeps r in bx inside the loop, w->sprite_block copied to the stack, and
- * computes class3_size - 1 in si before rand() (as a RANDOM(lo, hi) macro would); the loop's
- * variables are not yet allocated the same way */
+/* differs: the original computes *size - 1 into si before rand() and divides by si + 1 (lea), so
+ * hi is a variable (RANDOM(0, *size - 1) folds the -1 + 1); with max it lands in memory and size
+ * in si, the reverse of the original. "r = *size - 1; r = RANDOM(0, r);" gets si right but keeps r
+ * in si for the whole function. The loop (no spr local) has the original's shape */
 /* 1:4816 */
 WAPSPRITE FAR *WAP_RandomSprite(WAP FAR *w, int key)
 {
-    int r, dir, tries, first, max;
+    int r, dir, tries, first;
     int FAR *size;
-    WAPSPRITE FAR *spr;
 
     if (key != 666)
         return NULL;
     size = (int FAR *)&w->class3_size;
-    max = *size - 1;
-    r = RANDOM(0, max);
+    r = RANDOM(0, *size - 1);
     dir = RANDOM(0, 100) > 50 ? 1 : -1;
     tries = 0;
     first = w->class1_size + w->class2_size;
     while (*size > tries) {
-        spr = &w->sprite_block[first + r];
-        if (spr->id != -1 && !(spr->flags & 4) && spr->energy > 0)
+        if (w->sprite_block[first + r].id != -1 && !(w->sprite_block[first + r].flags & 4) && w->sprite_block[first + r].energy > 0)
             return &w->sprite_block[first + r];
         if (dir == 1) {
             r++;
@@ -449,18 +446,22 @@ int WAP_DrawSprites(WAP FAR *w)
     return n;
 }
 
-/* differs: draft. Same instructions in the main, but the stack slots and the order of operands
- * (wd + left, ht + top) differ; not yet worked on */
+/* differs: the loop now has the original's shape (count == 0 first, up-counting int loops, the
+ * merged "src++" tail, page1 + *rowp before + left). Still different: the original reloads wd and
+ * left for "wd + left" and computes "ht + top" / "height - ht - top" in source order where this
+ * build starts from the register it has; the first dst is reassociated (row_offset + left first);
+ * the original keeps w + image * 0x1c in a temporary and a copy of top for the loop test; so the
+ * frame (0x24) is laid out differently */
 /* 1:49e4 */
 int WAP_DrawSpriteNoClip(WAP FAR *w, WAPSPRITE FAR *spr)
 {
-    WAPIMAGE FAR *img;
-    unsigned image, frame, wd, ht, row, bottom;
-    int left, top;
+    unsigned image, frame, row, bottom;
+    int wd, ht;
+    int left, top, n;
     DWORD FAR *rowp;
     BYTE _huge *src;
     BYTE _huge *dst;
-    BYTE count, code, n;
+    BYTE count, code;
 
     if (spr->id == -1 || spr->image == 0 || spr->frame == 0)
         goto fail;
@@ -468,14 +469,14 @@ int WAP_DrawSpriteNoClip(WAP FAR *w, WAPSPRITE FAR *spr)
     frame = spr->frame - 1;
     wd = w->images[image].width;
     ht = w->images[image].height;
-    left = spr->x - (wd >> 1) + 1;
-    top = spr->y - (ht >> 1) + 1;
+    left = spr->x - ((unsigned)wd >> 1) + 1;
+    top = spr->y - ((unsigned)ht >> 1) + 1;
     if (left < 0 || top < 0)
         goto fail;
-    if (w->width < wd + left)
+    if ((unsigned)w->width < (unsigned)(wd + left))
         goto fail;
     bottom = ht + top;
-    if (w->height < bottom)
+    if ((unsigned)w->height < bottom)
         goto fail;
 
     spr->drawn_row = w->height - ht - top;
@@ -487,35 +488,36 @@ int WAP_DrawSpriteNoClip(WAP FAR *w, WAPSPRITE FAR *spr)
     spr->drawn_height = ht;
     spr->drawn_ofs = (long)left + w->row_offset[top];
 
-    dst = (BYTE _huge *)w->page1 + w->row_offset[bottom - 1] + (long)left;
-    img = &w->images[image];
-    if (img->slot == -1)
+    dst = w->page1 + w->row_offset[bottom - 1] + left;
+    if (w->images[image].slot == -1)
         goto fail;
-    if (img->frame_count <= frame)
+    if (w->images[image].frame_count <= frame)
         goto fail;
-    src = (BYTE _huge *)img->data + img->frame_offset[frame];
+    src = w->images[image].data + w->images[image].frame_offset[frame];
     row = bottom - 1;
     rowp = &w->row_offset[row];
     while (row >= (unsigned)top) {
         count = *src++;
         code = *src++;
-        if (count != 0) {
-            for (n = count; n; n--)
-                *dst++ = code;
-        } else if (code == 2) {
-            dst += *src++;
-            src++;
-        } else if (code == 0) {
-            row--;
-            rowp--;
-            dst = (BYTE _huge *)w->page1 + *rowp + (long)left;
-        } else if (code == 1) {
-            break;
-        } else {
-            for (n = code; n; n--)
-                *dst++ = *src++;
-            if (code & 1)
+        if (count == 0) {
+            if (code == 2) {
+                dst += *src++;
                 src++;
+            } else if (code == 0) {
+                row--;
+                rowp--;
+                dst = (BYTE _huge *)(w->page1 + *rowp) + left;
+            } else if (code == 1) {
+                break;
+            } else {
+                for (n = 0; n < code; n++)
+                    *dst++ = *src++;
+                if (code & 1)
+                    src++;
+            }
+        } else {
+            for (n = 0; n < count; n++)
+                *dst++ = code;
         }
     }
     return 1;
@@ -523,8 +525,7 @@ fail:
     return 0;
 }
 
-/* differs: close. The original keeps ofs - stride in its own 4-byte temporary (frame 0x2a, not
- * 0x26) before storing it back to ofs; the shape that gives this is still to be found */
+/* ofs - stride goes through a second variable (o2), which the original keeps in its own 4 bytes */
 /* 1:70c8 */
 int WAP_ShowSprites(WAP FAR *w)
 {
@@ -532,7 +533,7 @@ int WAP_ShowSprites(WAP FAR *w)
     WAPSPRITE FAR *spr;
     int i, y, k;
     int u[7];
-    DWORD ofs;
+    DWORD ofs, o2;
     DWORD _huge *dst;
     DWORD _huge *src;
 
@@ -568,14 +569,15 @@ int WAP_ShowSprites(WAP FAR *w)
         if (spr->drawn_left != -1) {
             spr->drawn_left = -1;
             ofs = spr->drawn_ofs;
-            dst = (DWORD _huge *)((BYTE _huge *)w->page1 + ofs);
-            src = (DWORD _huge *)((BYTE _huge *)w->page2 + ofs);
+            dst = (DWORD _huge *)(w->page1 + ofs);
+            src = (DWORD _huge *)(w->page2 + ofs);
             for (y = spr->drawn_top; y <= spr->drawn_bottom; y++) {
                 for (k = 0; (int)((unsigned)spr->drawn_width >> 2) >= k; k++)
                     *dst++ = *src++;
-                ofs -= w->stride;
-                dst = (DWORD _huge *)((BYTE _huge *)w->page1 + ofs);
-                src = (DWORD _huge *)((BYTE _huge *)w->page2 + ofs);
+                o2 = ofs - w->stride;
+                ofs = o2;
+                dst = (DWORD _huge *)(w->page1 + o2);
+                src = (DWORD _huge *)(w->page2 + o2);
             }
         }
         if ((spr->flags & 1) && spr != NULL) {

@@ -3,9 +3,7 @@
 #include "mm16.h"
 #include <stdlib.h>
 
-/* f72 is unsigned in the original: an int next to state would merge with it into one 32-bit
- * store. width and height are unsigned too (halved with shr). */
-#define F72(s) (*(unsigned FAR *)&(s)->f72)
+/* width and height are unsigned here (halved with shr). */
 #define UWIDTH(s) (*(unsigned FAR *)&(s)->width)
 #define UHEIGHT(s) (*(unsigned FAR *)&(s)->height)
 /* dir (or f58) has another type than its neighbour: dir = 6, f58 = 6 merge into one 32-bit store */
@@ -65,7 +63,7 @@ int WalkerProc(WAPSPRITE FAR *spr)
     spr->fall_accel = 2;
     spr->fall_max = 8;
     spr->state = 3;
-    F72(spr) = 0;
+    spr->f72 = 0;
     spr->move_flags = 0;
     spr->proc_hit = EnemyHurtProc;
     spr->proc_killed = EnemyDieProc;
@@ -129,7 +127,7 @@ int ShotStraightProc(WAPSPRITE FAR *spr)
     spr->fall_accel = 2;
     spr->fall_max = 8;
     spr->state = 8;
-    F72(spr) = 0;
+    spr->f72 = 0;
     spr->move_flags = 0;
     spr->damage = 1;
     spr->draw_flags |= 1;
@@ -172,7 +170,7 @@ int ShotArcProc(WAPSPRITE FAR *spr)
     UWIDTH(spr) = 5;
     UHEIGHT(spr) = 5;
     spr->state = 8;
-    F72(spr) = 0;
+    spr->f72 = 0;
     spr->move_flags = 0;
     spr->damage = 1;
     spr->draw_flags |= 1;
@@ -205,7 +203,7 @@ int ShotBobProc(WAPSPRITE FAR *spr)
     spr->width = 5;
     spr->height = 5;
     spr->state = 8;
-    F72(spr) = 0;
+    spr->f72 = 0;
     spr->move_flags = 0;
     spr->damage = 1;
     spr->draw_flags |= 1;
@@ -965,7 +963,13 @@ int HomingMissileProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* DIFFERS: original frame is enter 8 (here enter 4), and the frame-table code of states 0xd/0xe uses a shared "frame = tbl[step]; step++" block with another register/compare order. */
+/* differs: (the frame and the shared "frame = tbl[step]; step++" tail match now; the comment of
+ * round 1 was stale) three things are left: 1. the original cross-jumps 'spr->timer =
+ * Rand_Range(25, 35)' of state 0xd into the same call of state 0xe (push; jmp), this build the
+ * other way round; 2. missile->f58 = -6 and f5a = 0 are two word stores with es reloaded between
+ * them in the original, one dword store here (casting either field to unsigned does not change
+ * it); 3. the original reloads es from [bp+8] at the start of some blocks (after the missile, in
+ * 'dir = 6'). */
 /* 2:1954 */
 int JumpBossProc(WAPSPRITE FAR *spr)
 {
@@ -1830,7 +1834,9 @@ BOOL InitApplication(HINSTANCE hInstance)
 }
 
 /* DIFFERS: the compiler places the "found '.'" block (g_iniPath[i] = 0) right after the loop; the original
- * has it after the CreateWindow check (je to +0x1d0), so the rest of the code is shifted. */
+ * has it after the CreateWindow check (je to +0x1d0), so the rest of the code is shifted. Tried in
+ * round 2: the block inside 'if (!g_mainWnd) { return FALSE; dot: ...; goto cat; }', and a 'break'
+ * out of the loop: this build still puts it before 'cat' (falling through into strcat). */
 /* 2:330a */
 BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 {

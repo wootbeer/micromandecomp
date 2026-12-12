@@ -75,8 +75,10 @@ typedef struct {
     long obj_ofs;
 } RMPROOM;
 
-/* differs: the box arithmetic (SPR_BOX) matches; the register/stack allocation does not (the
- * original keeps w in ds:si from the start and has one more 2-byte local, frame 0x2c not 0x2a). */
+/* differs: the frame (0x2c) now agrees: the original computes both distances (dx, dy) into
+ * locals before comparing them with the half sizes. Still different: w is loaded with lds cx and
+ * copied to si later (the original: lds si at once), and the original also keeps b as a dword at
+ * [bp-4], so several stack slots are shifted. */
 /* 1:75ae */
 int WAP_CheckCollisions(WAP FAR *w)
 {
@@ -84,6 +86,7 @@ int WAP_CheckCollisions(WAP FAR *w)
     unsigned i, j;
     int aw, ah, acx, acy;   /* the box of a */
     int bw, bh, bcx, bcy;   /* the box of b */
+    int dx, dy;
 
     /* 1. class 1 against classes 0 and 2 */
     a = w->class1_sprites;
@@ -97,7 +100,9 @@ int WAP_CheckCollisions(WAP FAR *w)
             if (b->id == -1)
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
-            if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
+            dx = bcx > acx ? bcx - acx : acx - bcx;
+            dy = bcy > acy ? bcy - acy : acy - bcy;
+            if (!((int)(aw / 2 + bw / 2) > dx && (int)(ah / 2 + bh / 2) > dy))
                 continue;
             if (b->flags & 0x0c) {
                 if (b->proc_hit == 0)
@@ -122,7 +127,9 @@ int WAP_CheckCollisions(WAP FAR *w)
             if (b->id == -1)
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
-            if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
+            dx = bcx > acx ? bcx - acx : acx - bcx;
+            dy = bcy > acy ? bcy - acy : acy - bcy;
+            if (!((int)(aw / 2 + bw / 2) > dx && (int)(ah / 2 + bh / 2) > dy))
                 continue;
             if (b->flags & 0x0c) {
                 if (b->proc_hit == 0)
@@ -243,7 +250,9 @@ int WAP_CheckCollisions(WAP FAR *w)
             if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
-            if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
+            dx = bcx > acx ? bcx - acx : acx - bcx;
+            dy = bcy > acy ? bcy - acy : acy - bcy;
+            if (!((int)(aw / 2 + bw / 2) > dx && (int)(ah / 2 + bh / 2) > dy))
                 continue;
             SPR_HURT(b, a->damage, (int)((int)(bcx + acx) / 2),
                      (int)((int)(acy + bcy) / 2));
@@ -254,7 +263,9 @@ int WAP_CheckCollisions(WAP FAR *w)
             if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
-            if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
+            dx = bcx > acx ? bcx - acx : acx - bcx;
+            dy = bcy > acy ? bcy - acy : acy - bcy;
+            if (!((int)(aw / 2 + bw / 2) > dx && (int)(ah / 2 + bh / 2) > dy))
                 continue;
             SPR_HURT(b, a->damage, (int)((int)(bcx + acx) / 2),
                      (int)((int)(acy + bcy) / 2));
@@ -265,7 +276,9 @@ int WAP_CheckCollisions(WAP FAR *w)
             if (b->id == -1 || (b->flags & 0x10))
                 continue;
             SPR_BOX(b, bw, bh, bcx, bcy);
-            if (!BOXES_TOUCH(aw, ah, acx, acy, bw, bh, bcx, bcy))
+            dx = bcx > acx ? bcx - acx : acx - bcx;
+            dy = bcy > acy ? bcy - acy : acy - bcy;
+            if (!((int)(aw / 2 + bw / 2) > dx && (int)(ah / 2 + bh / 2) > dy))
                 continue;
             b->energy -= a->damage;
             b->hit_x = (int)((int)(bcx + acx) / 2);
@@ -279,8 +292,9 @@ int WAP_CheckCollisions(WAP FAR *w)
     return 1;
 }
 
-/* differs only in the register for w: di in the original, si here (the same si/di swap as
- * WAP_InitImages, WAP_SetRoom and others; perhaps another release of the compiler) */
+/* w stays live to the end: the original's last statement used it in a way folded away after
+ * register allocation (`w ? TRUE : TRUE` does the same); with a plain `return TRUE` w gets si,
+ * not di. */
 /* 1:82c4 */
 BOOL WAP_InitRooms(WAP FAR *w, int arg)
 {
@@ -299,7 +313,7 @@ BOOL WAP_InitRooms(WAP FAR *w, int arg)
         room->objects_mem = 0;
         room++;
     }
-    return TRUE;
+    return w ? TRUE : TRUE;
 }
 
 /* 1:8314 */
@@ -416,8 +430,12 @@ BOOL WAP_SetObjectProc(WAP FAR *w, SPRITEPROC proc, unsigned type)
     return TRUE;
 }
 
-/* differs: the original keeps nothing in registers (w compared as a dword in memory, obj at
- * [bp-0x14], frame 0x14); this build puts w and obj in si/di and ds:si (frame 0x0c). */
+/* differs: the original keeps w, obj, spr and proc in memory (reloaded with les for every field
+ * copy, ds never changed) and only w->room (bx) and the room offset (si) in registers. goto fail
+ * gives the dword compare of w in memory. Making n live to the end (`return n ? spr : spr;`)
+ * moves n to memory and w->room to bx exactly as in the original, but then the copies use ds:bx;
+ * the original's [bp-0x14] obj slot and `dec bx` before `imul si, bx, 0x1e` (no room pointer
+ * folded into the offset) are not reproduced yet. */
 /* 1:8716 */
 WAPSPRITE FAR *WAP_SpawnObject(WAP FAR *w, unsigned n)
 {
@@ -427,30 +445,30 @@ WAPSPRITE FAR *WAP_SpawnObject(WAP FAR *w, unsigned n)
     WAPSPRITE FAR *spr;
 
     if (w == NULL)
-        return NULL;
+        goto fail;
     if (--n >= 0x2f)
-        return NULL;
+        goto fail;
     if (w->room == 0 || w->room > 0x100)
-        return NULL;
+        goto fail;
     room = &w->rooms[w->room - 1];
     if ((unsigned)room->object_count <= n)
-        return NULL;
+        goto fail;
     if (room->objects == NULL)
-        return NULL;
+        goto fail;
     obj = &room->objects[n];
     if ((obj->flags & 0x0001) && (obj->flags & 0x1000))
-        return NULL;
+        goto fail;
     if ((obj->flags & 0x0002) && (obj->flags & 0x4000))
-        return NULL;
-    if ((unsigned)(obj->type - 1) < 0xff)
-        proc = w->object_proc[obj->type - 1];
-    else
+        goto fail;
+    if ((unsigned)(obj->type - 1) >= 0xff)
         proc = 0;
+    else
+        proc = w->object_proc[obj->type - 1];
     if (proc == 0)
-        return NULL;
+        goto fail;
     spr = WAP_AddSprite(w, proc, obj->f00, obj->sprite_class);
     if (spr == NULL)
-        return NULL;
+        goto fail;
     obj->flags |= 0x3000;
     spr->x = obj->x;
     spr->y = obj->y;
@@ -486,6 +504,8 @@ WAPSPRITE FAR *WAP_SpawnObject(WAP FAR *w, unsigned n)
     spr->obj_flags = obj->flags;
     spr->obj = obj;
     return spr;
+fail:
+    return NULL;
 }
 
 /* 1:89e2 */
@@ -565,43 +585,45 @@ int WAP_StoreAllObjects(WAP FAR *w)
     return count;
 }
 
-/* differs (as WAP_ChangeRoom and WAP_DrawRoomLayer): the original gives si to w, di to r and then
- * x, and keeps pat in memory; this build gives pat a register, swaps si/di and adds
- * push ss / pop ds at the early returns. Statement order, frame size and loops already agree. */
+/* goto fail (one `xor ax,ax` at the end, no push ss / pop ds), the tile read into a local and k
+ * incremented before the call, `i = 0, drawn = 0` (same type: one 32-bit store), and drawn kept
+ * live past the loop by a use the compiler folds away later; that last one decides which of
+ * pat's stack slots drawn and i get. */
 /* 1:8bfc */
 BOOL WAP_SetRoom(WAP FAR *w, unsigned r)
 {
-    unsigned img, row, k, col;
+    int drawn;
+    int i;
+    unsigned img, row, k, col, tile;
     int x, y;
     WAPPAT FAR *pat;
-    unsigned i;
-    int drawn;
 
     if (r == 0 || r > 0x100)
-        return FALSE;
+        goto fail;
     r--;
     if (w->rooms[r].index == -1)
-        return FALSE;
+        goto fail;
     if (w->rooms[r].under_room != 0)
         WAP_DrawRoomLayer(w, w->rooms[r].under_room);
     img = w->rooms[r].tile_image;
     if (img == 0)
-        return FALSE;
+        goto fail;
     img--;
     if (w->images[img].slot == -1)
-        return FALSE;
+        goto fail;
     if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
-        return FALSE;
+        goto fail;
     img++;
     y = (w->tile_height >> 1) + w->map_top - 1;
     k = 0;
     for (row = 0; row < w->map_rows; row++) {
         x = (w->tile_width >> 1) + w->map_left - 1;
         for (col = 0; col < w->map_cols; col++) {
-            pat = WAP_AddPat(w, x, y, img, w->rooms[r].tile_map[k]);
+            tile = w->rooms[r].tile_map[k];
             k++;
+            pat = WAP_AddPat(w, x, y, img, tile);
             if (pat == NULL)
-                return FALSE;
+                goto fail;
             pat->draw_flags |= 1;
             pat->flags |= 1;
             x += w->tile_width;
@@ -610,8 +632,7 @@ BOOL WAP_SetRoom(WAP FAR *w, unsigned r)
     }
     w->room = r + 1;
     w->full_redraw = 1;
-    drawn = 0;
-    for (i = 0; i < w->pat_count; i++) {
+    for (i = 0, drawn = 0; i < w->pat_count; i++) {
         if (w->pats[i].index == -1)
             continue;
         if (w->pats[i].draw_flags & 1)
@@ -620,35 +641,41 @@ BOOL WAP_SetRoom(WAP FAR *w, unsigned r)
             drawn += WAP_DrawPat(w, &w->pats[i]);
     }
     WAP_CopyPage(w, 1, 2);
-    return TRUE;
+    return drawn >= 0 ? TRUE : TRUE;
+fail:
+    return FALSE;
 }
 
-/* differs: see WAP_SetRoom (register choice and push ss / pop ds at the early returns); the
- * loop body itself compiles the same as the original. */
+/* differs: only the clamp of (cc, rr) at the top of the inner loop: the original loads rr, then
+ * cc, clamps both and then stores ocol (and compares `cmp map_cols, cx; ja`); every order of the two
+ * ternaries tried loads and clamps one after the other. k is int here (unsigned puts its zero
+ * store after rr's and cc's). Otherwise as WAP_SetRoom. */
 /* 1:8e04 */
 BOOL WAP_ChangeRoom(WAP FAR *w, unsigned r)
 {
-    unsigned img, row, col, k, tile;
-    int x, y, rr, cc, orow, ocol;
+    unsigned img, row, col, tile;
+    int k, x, y, rr, cc;
+    int ocol;
+    int orow;
     WAPPAT FAR *pat;
-    unsigned i;
+    int i;
     int drawn;
 
     if (r == 0 || r > 0x100)
-        return FALSE;
+        goto fail;
     r--;
     if (w->rooms[r].index == -1)
-        return FALSE;
+        goto fail;
     if (w->rooms[r].under_room != 0)
         WAP_DrawRoomLayer(w, w->rooms[r].under_room);
     img = w->rooms[r].tile_image;
     if (img == 0)
-        return FALSE;
+        goto fail;
     img--;
     if (w->images[img].slot == -1)
-        return FALSE;
+        goto fail;
     if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
-        return FALSE;
+        goto fail;
     img++;
     y = (w->tile_height >> 1) + w->map_top - 1;
     k = 0;
@@ -657,8 +684,8 @@ BOOL WAP_ChangeRoom(WAP FAR *w, unsigned r)
     for (row = 0; row < w->map_rows; row++) {
         x = (w->tile_width >> 1) + w->map_left - 1;
         for (col = 0; col < w->map_cols; col++) {
-            ocol = cc < 0 ? 0 : cc;
             orow = rr < 0 ? 0 : rr;
+            ocol = cc < 0 ? 0 : cc;
             if (w->map_cols <= (unsigned)ocol)
                 ocol = w->map_cols - 1;
             if (w->map_rows <= (unsigned)orow)
@@ -668,7 +695,7 @@ BOOL WAP_ChangeRoom(WAP FAR *w, unsigned r)
             if (w->rooms[w->room - 1].tile_map[w->map_cols * orow + ocol] != tile) {
                 pat = WAP_AddPat(w, x, y, img, tile);
                 if (pat == NULL)
-                    return FALSE;
+                    goto fail;
                 pat->draw_flags |= 1;
                 pat->flags |= 1;
             }
@@ -681,8 +708,7 @@ BOOL WAP_ChangeRoom(WAP FAR *w, unsigned r)
     }
     w->room = r + 1;
     w->full_redraw = 1;
-    drawn = 0;
-    for (i = 0; i < w->pat_count; i++) {
+    for (i = 0, drawn = 0; i < w->pat_count; i++) {
         if (w->pats[i].index == -1)
             continue;
         if (w->pats[i].draw_flags & 1)
@@ -691,52 +717,54 @@ BOOL WAP_ChangeRoom(WAP FAR *w, unsigned r)
             drawn += WAP_DrawPat(w, &w->pats[i]);
     }
     WAP_CopyPage(w, 1, 2);
-    return TRUE;
+    return drawn >= 0 ? TRUE : TRUE;
+fail:
+    return FALSE;
 }
 
-/* differs: see WAP_SetRoom; here the original also keeps r in memory (dec [bp+0xa]) and img in bx. */
+/* as WAP_SetRoom */
 /* 1:9084 */
 BOOL WAP_DrawRoomLayer(WAP FAR *w, unsigned r)
 {
-    unsigned img, row, k, col;
+    int drawn;
+    int i;
+    unsigned img, row, k, col, tile;
     int x, y;
     WAPPAT FAR *pat;
-    unsigned i;
-    int drawn;
 
     if (r == 0 || r > 0x100)
-        return FALSE;
+        goto fail;
     r--;
     if (w->rooms[r].index == -1)
-        return FALSE;
+        goto fail;
     img = w->rooms[r].tile_image;
     if (img == 0)
-        return FALSE;
+        goto fail;
     img--;
     if (w->images[img].slot == -1)
-        return FALSE;
+        goto fail;
     if (w->images[img].width != w->tile_width || w->images[img].height != w->tile_height)
-        return FALSE;
+        goto fail;
     img++;
     y = (w->tile_height >> 1) + w->map_top - 1;
     k = 0;
-
     for (row = 0; row < w->map_rows; row++) {
         x = (w->tile_width >> 1) + w->map_left - 1;
         for (col = 0; col < w->map_cols; col++) {
-            pat = WAP_AddPat(w, x, y, img, w->rooms[r].tile_map[k]);
+            tile = w->rooms[r].tile_map[k];
             k++;
+            pat = WAP_AddPat(w, x, y, img, tile);
             if (pat == NULL)
-                return FALSE;
+                goto fail;
             pat->draw_flags |= 1;
             pat->flags |= 1;
             x += w->tile_width;
         }
         y += w->tile_height;
     }
-
+    i = 0;
     drawn = 0;
-    for (i = 0; i < w->pat_count; i++) {
+    for (; i < w->pat_count; i++) {
         if (w->pats[i].index == -1)
             continue;
         if (w->pats[i].draw_flags & 1)
@@ -744,7 +772,9 @@ BOOL WAP_DrawRoomLayer(WAP FAR *w, unsigned r)
         else
             drawn += WAP_DrawPat(w, &w->pats[i]);
     }
-    return TRUE;
+    return drawn >= 0 ? TRUE : TRUE;
+fail:
+    return FALSE;
 }
 
 /* 1:9222 */

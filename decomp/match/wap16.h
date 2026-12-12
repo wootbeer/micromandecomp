@@ -3,6 +3,10 @@
 #ifndef WAP16_H
 #define WAP16_H
 
+/* the original was built with STRICT handle types */
+#ifndef STRICT
+#define STRICT
+#endif
 #include <windows.h>
 
 #pragma pack(1)
@@ -258,7 +262,7 @@ struct WAP {
     int wipe;
     BYTE wipe_rest[0x2];
     HPALETTE f262a;
-    int f262c;
+    HPALETTE f262c;
     BYTE f262c_rest[0x4];
     LOGPALETTE f2632;
     BYTE f2632_rest[0x900];

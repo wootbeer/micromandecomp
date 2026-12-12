@@ -1066,7 +1066,7 @@ int PlayerProc(WAPSPRITE *spr)
     spr->timer2--;
     if (spr->timer == 0 && (spr->move_flags & 0x80)) {
         spr->prev_state = 0;
-        spr->move_flags &= 0x7f;
+        spr->move_flags &= ~0x80;
     }
     if (g_invulnFrames > 0) {
         g_invulnFrames--;
@@ -1148,7 +1148,7 @@ int PlayerProc(WAPSPRITE *spr)
     if (g_keyDown) {
         spr->move_flags |= 0x18;
     } else {
-        spr->move_flags &= 0xe7;
+        spr->move_flags &= ~0x18;
         if (spr->state == 7)
             spr->state = 2;
     }

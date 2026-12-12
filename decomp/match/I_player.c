@@ -6,22 +6,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* the GTIMER DLL */
-BOOL FAR PASCAL TIMER_INIT(UINT ms, UINT resolution, HWND hwnd);
-void FAR PASCAL TIMER_DONE(void);
+/* damage stored as unsigned: then its constant stores do not share a register with f5a / box_left
+ * (SpringboardProc, PlayerFire), as in the original. Not a header type: damage unsigned in all
+ * of G_enemies.c breaks PuffProc, EnemyDieProc and BossDieProc. */
+#define UDAMAGE(s) (*(unsigned FAR *)&(s)->damage)
 
-/* differs: register allocation: the original keeps desktop/dc in di/si and planes in cx; this
- * build keeps desktop/dc on the stack (frame 0x28, not 0x24). The version test (bytes of a WORD
- * on the stack) and the shared 'return 0' (goto fail) already match. */
+/* flags and version are locals of their own blocks (they share a stack slot: frame 0x24), and
+ * the colour count is 1 << min(max(...), 8), not a named local: so desktop/dc get di/si */
 /* 2:5644 */
 int Sys_GetMachineInfo(void)
 {
     TEXTMETRIC tm;
-    DWORD flags;
     HWND desktop;
     HDC dc;
-    int planes;
-    WORD version;
 
     g_win310 = 0;
     g_15d2 = 0;
@@ -33,9 +30,11 @@ int Sys_GetMachineInfo(void)
     g_29be = 0;
     g_realMode = 0;
 
-    flags = GetWinFlags();
-    if (!(flags & WF_STANDARD) && !(flags & WF_ENHANCED))
-        g_realMode = 1;
+    {
+        DWORD flags = GetWinFlags();
+        if (!(flags & WF_STANDARD) && !(flags & WF_ENHANCED))
+            g_realMode = 1;
+    }
 
     desktop = GetDesktopWindow();
     dc = GetDC(desktop);
@@ -49,12 +48,7 @@ int Sys_GetMachineInfo(void)
     g_planes = GetDeviceCaps(dc, PLANES);
     g_rasterCaps = GetDeviceCaps(dc, RASTERCAPS);
     g_paletteDevice = g_rasterCaps & RC_PALETTE;
-    planes = g_planes;
-    if (planes < g_bitsPixel)
-        planes = g_bitsPixel;
-    if (planes > 8)
-        planes = 8;
-    g_numColours = 1 << planes;
+    g_numColours = 1 << min(max(g_planes, g_bitsPixel), 8);
     ReleaseDC(desktop, dc);
 
     g_textHeight = tm.tmHeight + tm.tmDescent;
@@ -62,9 +56,11 @@ int Sys_GetMachineInfo(void)
     g_screenHeight = GetSystemMetrics(SM_CYSCREEN);
     g_screenWidth = GetSystemMetrics(SM_CXSCREEN);
 
-    version = (WORD)GetVersion();
-    if ((int)(((BYTE *)&version)[0] << 8 | ((BYTE *)&version)[1]) >= 0x30a)
-        g_win310 = 1;
+    {
+        WORD version = (WORD)GetVersion();
+        if ((int)(((BYTE *)&version)[0] << 8 | ((BYTE *)&version)[1]) >= 0x30a)
+            g_win310 = 1;
+    }
 
     if (!GetWindowsDirectory(g_winDir, 0x80))
         goto fail;
@@ -229,9 +225,8 @@ int PlatformProc(WAPSPRITE FAR *spr)
             spr->x--;
             if (spr->f92) {
                 if (!(spr->f92->move_flags & 0x40))
-                    spr->f92 = NULL;
-                else
-                    spr->f92->x--;
+                    goto drop;
+                spr->f92->x--;
             }
         } else if (spr->dir == 6) {
             if (--spr->f2a <= 0) {
@@ -242,9 +237,8 @@ int PlatformProc(WAPSPRITE FAR *spr)
             spr->x++;
             if (spr->f92) {
                 if (!(spr->f92->move_flags & 0x40))
-                    spr->f92 = NULL;
-                else
-                    spr->f92->x++;
+                    goto drop;
+                spr->f92->x++;
             }
         } else if (spr->dir == 8) {
             if (--spr->f2a <= 0) {
@@ -255,9 +249,8 @@ int PlatformProc(WAPSPRITE FAR *spr)
             spr->y--;
             if (spr->f92) {
                 if (!(spr->f92->move_flags & 0x40))
-                    spr->f92 = NULL;
-                else
-                    spr->f92->y--;
+                    goto drop;
+                spr->f92->y--;
             }
         } else if (spr->dir == 2) {
             if (--spr->f2a <= 0) {
@@ -268,10 +261,90 @@ int PlatformProc(WAPSPRITE FAR *spr)
             spr->y++;
             if (spr->f92) {
                 if (!(spr->f92->move_flags & 0x40))
-                    spr->f92 = NULL;
-                else
-                    spr->f92->y++;
+                    goto drop;
+                spr->f92->y++;
             }
+        }
+        return 1;
+drop:
+        spr->f92 = NULL;
+        return 1;
+    }
+    spr->image = 0x16;
+    spr->frame = 1;
+    spr->width = 0x2a;
+    spr->height = 5;
+    spr->f2a = spr->f22;
+    spr->box_left = 0;
+    spr->box_right = spr->width;
+    spr->box_top = 0;
+    spr->box_bottom = spr->height;
+    spr->flags |= 0x50;
+    spr->draw_flags |= 1;
+    spr->state = 8;
+    return 1;
+}
+
+/* differs: only the layout of the dir 2 block: the original tests f92 with je, the check block
+ * (which dirs 4, 6, 8 jump to) falling through and 'y++' placed after it; with the label inside,
+ * this build inverts the test and puts the check block last. Everything else (the f2a-- tail
+ * kept in dir 8, the returns) matches. */
+/* 2:5baa */
+int PlatformStopProc(WAPSPRITE FAR *spr)
+{
+    if (spr->state != 1) {
+        spr->frame++;
+        if ((unsigned)spr->frame > 4)
+            spr->frame = 1;
+
+        if (spr->dir == 4) {
+            if (spr->f2a <= 0) {
+                spr->f2a = spr->f22;
+                spr->dir = 6;
+                return 1;
+            }
+            if (spr->f92)
+                goto carried;
+            spr->x--;
+            goto moved;
+        } else if (spr->dir == 6) {
+            if (spr->f2a <= 0) {
+                spr->f2a = spr->f22;
+                spr->dir = 4;
+                return 1;
+            }
+            if (spr->f92)
+                goto carried;
+            spr->x++;
+            goto moved;
+        } else if (spr->dir == 8) {
+            if (spr->f2a <= 0) {
+                spr->f2a = spr->f22;
+                spr->dir = 2;
+                return 1;
+            }
+            if (spr->f92)
+                goto carried;
+            spr->y--;
+moved:
+            spr->f2a--;
+            return 1;
+        } else if (spr->dir == 2) {
+            if (spr->f2a <= 0) {
+                spr->f2a = spr->f22;
+                spr->dir = 8;
+                return 1;
+            }
+            if (spr->f92) {
+carried:
+                /* something is on it: wait while it can be carried */
+                if (!(spr->f92->move_flags & 0x40))
+                    spr->f92 = NULL;
+                return 1;
+            }
+            spr->y++;
+            spr->f2a--;
+            return 1;
         }
         return 1;
     }
@@ -290,84 +363,6 @@ int PlatformProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: the returns: the original has its own 'mov ax,1' in both the body and the init
- * block (see PlatformProc); the shape of the per-direction blocks is not found yet. */
-/* 2:5baa */
-int PlatformStopProc(WAPSPRITE FAR *spr)
-{
-    if (spr->state != 1) {
-        spr->frame++;
-        if ((unsigned)spr->frame > 4)
-            spr->frame = 1;
-
-        if (spr->dir == 4) {
-            if (spr->f2a <= 0) {
-                spr->f2a = spr->f22;
-                spr->dir = 6;
-                return 1;
-            }
-            if (!spr->f92) {
-                spr->x--;
-                spr->f2a--;
-                return 1;
-            }
-        } else if (spr->dir == 6) {
-            if (spr->f2a <= 0) {
-                spr->f2a = spr->f22;
-                spr->dir = 4;
-                return 1;
-            }
-            if (!spr->f92) {
-                spr->x++;
-                spr->f2a--;
-                return 1;
-            }
-        } else if (spr->dir == 8) {
-            if (spr->f2a <= 0) {
-                spr->f2a = spr->f22;
-                spr->dir = 2;
-                return 1;
-            }
-            if (!spr->f92) {
-                spr->y--;
-                spr->f2a--;
-                return 1;
-            }
-        } else if (spr->dir == 2) {
-            if (spr->f2a <= 0) {
-                spr->f2a = spr->f22;
-                spr->dir = 8;
-                return 1;
-            }
-            if (!spr->f92) {
-                spr->y++;
-                spr->f2a--;
-                return 1;
-            }
-        } else {
-            return 1;
-        }
-        /* something is on it: wait while it can be carried */
-        if (!(spr->f92->move_flags & 0x40))
-            spr->f92 = NULL;
-    } else {
-        spr->image = 0x16;
-        spr->frame = 1;
-        spr->width = 0x2a;
-        spr->height = 5;
-        spr->f2a = spr->f22;
-        spr->box_left = 0;
-        spr->box_right = spr->width;
-        spr->box_top = 0;
-        spr->box_bottom = spr->height;
-        spr->flags |= 0x50;
-        spr->draw_flags |= 1;
-        spr->state = 8;
-    }
-    return 1;
-}
-
-/* differs: like PlatformStopProc (the per-direction blocks). */
 /* 2:5ce0 */
 int PlatformRideProc(WAPSPRITE FAR *spr)
 {
@@ -380,55 +375,58 @@ int PlatformRideProc(WAPSPRITE FAR *spr)
             if (spr->f2a <= 0) {
                 spr->f2a = spr->f22;
                 spr->dir = 6;
-            } else if (spr->f92) {
-                if (spr->f92->move_flags & 0x40) {
-                    spr->f2a--;
-                    spr->x--;
-                    spr->f92->x--;
-                } else {
-                    spr->f92 = NULL;
-                }
+                return 1;
+            }
+            if (spr->f92) {
+                if (!(spr->f92->move_flags & 0x40))
+                    goto drop;
+                spr->f2a--;
+                spr->x--;
+                spr->f92->x--;
             }
         } else if (spr->dir == 6) {
             if (spr->f2a <= 0) {
                 spr->f2a = spr->f22;
                 spr->dir = 4;
-            } else if (spr->f92) {
-                if (spr->f92->move_flags & 0x40) {
-                    spr->f2a--;
-                    spr->x++;
-                    spr->f92->x++;
-                } else {
-                    spr->f92 = NULL;
-                }
+                return 1;
+            }
+            if (spr->f92) {
+                if (!(spr->f92->move_flags & 0x40))
+                    goto drop;
+                spr->f2a--;
+                spr->x++;
+                spr->f92->x++;
             }
         } else if (spr->dir == 8) {
             if (spr->f2a <= 0) {
                 spr->f2a = spr->f22;
                 spr->dir = 2;
-            } else if (spr->f92) {
-                if (spr->f92->move_flags & 0x40) {
-                    spr->f2a--;
-                    spr->y--;
-                    spr->f92->y--;
-                } else {
-                    spr->f92 = NULL;
-                }
+                return 1;
+            }
+            if (spr->f92) {
+                if (!(spr->f92->move_flags & 0x40))
+                    goto drop;
+                spr->f2a--;
+                spr->y--;
+                spr->f92->y--;
             }
         } else if (spr->dir == 2) {
             if (spr->f2a <= 0) {
                 spr->f2a = spr->f22;
                 spr->dir = 8;
-            } else if (spr->f92) {
-                if (spr->f92->move_flags & 0x40) {
-                    spr->f2a--;
-                    spr->y++;
-                    spr->f92->y++;
-                } else {
-                    spr->f92 = NULL;
-                }
+                return 1;
+            }
+            if (spr->f92) {
+                if (!(spr->f92->move_flags & 0x40))
+                    goto drop;
+                spr->f2a--;
+                spr->y++;
+                spr->f92->y++;
             }
         }
+        return 1;
+drop:
+        spr->f92 = NULL;
         return 1;
     }
     spr->image = 0x16;
@@ -493,11 +491,15 @@ int PowerUpTouchProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: register choice: the original has spr in es:bx, g_player in ds:si and the frame in
- * cx; this build puts spr in ds:si and g_player in es:di. */
+/* differs: register choice: the original has spr in es:bx, g_player in ds:si (reloading ds from
+ * g_player's segment before the second test) and the frame in cx; this build puts spr in ds:bx,
+ * g_player in es:si and the frame in di and cx. The frame in a local (read once, stored once
+ * after the zero test, energy + 1 compared unsigned with inc) is the original's shape. */
 /* 2:5f54 */
 int EnergyBarProc(WAPSPRITE FAR *spr)
 {
+    unsigned frame;
+
     if (spr->state == 1) {
         spr->state = 0xb;
         spr->draw_flags |= 1;
@@ -513,13 +515,15 @@ int EnergyBarProc(WAPSPRITE FAR *spr)
     else
         spr->draw_flags |= 0x20;
     if (g_player) {
-        if ((unsigned)(g_player->energy + 1) > spr->frame)
-            spr->frame++;
-        else if ((unsigned)(g_player->energy + 1) < spr->frame)
-            spr->frame--;
-        if (spr->frame == 0)
-            spr->frame = 1;
-        if (spr->frame > 11)
+        frame = spr->frame;
+        if ((unsigned)(g_player->energy + 1) > frame)
+            frame++;
+        else if ((unsigned)(g_player->energy + 1) < frame)
+            frame--;
+        if (frame == 0)
+            frame = 1;
+        spr->frame = frame;
+        if (frame > 11)
             spr->frame = 11;
         spr->wait = 1;
     }
@@ -661,8 +665,11 @@ int EnergyItemTouchProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: the shared 'spr->f92 = NULL' of state 0x10 sits in the first branch here, after
- * the second in the original; the original's state 0x13 part uses ds (mov ds,[bp+8]). */
+/* differs: only the frame store of state 0x13: the original reloads spr with les si,[bp+6],
+ * stores the frame through es and reads it back from ds:[si+0xe] for the three tests; this build
+ * stores through ds and tests the register. Matched: the state-0x10 'f92 = NULL' as a goto
+ * target in the second branch, the init block after 'return 1' (its own mov ax,1), UDAMAGE
+ * (immediate zeros). */
 /* 2:6394 */
 int SpringboardProc(WAPSPRITE FAR *spr)
 {
@@ -683,7 +690,7 @@ int SpringboardProc(WAPSPRITE FAR *spr)
                     if (spr->f92->move_flags & 0x40)
                         spr->f92->y += 7;
                     else
-                        spr->f92 = NULL;
+                        goto drop;
                 }
             } else {
                 spr->frame = 5;
@@ -694,6 +701,7 @@ int SpringboardProc(WAPSPRITE FAR *spr)
                     if (spr->f92->move_flags & 0x40)
                         spr->f92->y += 4;
                     else
+drop:
                         spr->f92 = NULL;
                 }
             }
@@ -719,30 +727,30 @@ int SpringboardProc(WAPSPRITE FAR *spr)
             frame = g_springFrames[spr->step++];
             if (frame == TBL_END) {
                 spr->frame = 3;
-                spr->state = 1;
-            } else {
-                spr->frame = frame;
-                if (spr->frame == 1)
-                    spr->box_top = 0;
-                else if (spr->frame == 2)
-                    spr->box_top = 7;
-                else if (spr->frame == 3)
-                    spr->box_top = 0xb;
-            }
+            spr->state = 1;
+        } else {
+            spr->frame = frame;
+            if (spr->frame == 1)
+                spr->box_top = 0;
+            else if (spr->frame == 2)
+                spr->box_top = 7;
+            else if (spr->frame == 3)
+                spr->box_top = 0xb;
         }
-    } else {
-        spr->frame = 3;
-        spr->width = 0x13;
-        spr->height = 0x22;
-        spr->damage = 0;
-        spr->box_left = 0;
-        spr->box_right = spr->width;
-        spr->box_top = 0xb;
-        spr->box_bottom = spr->height;
-        spr->flags |= 0x50;
-        spr->draw_flags |= 1;
-        spr->state = 0xb;
     }
+    return 1;
+    }
+    spr->frame = 3;
+    spr->width = 0x13;
+    spr->height = 0x22;
+    UDAMAGE(spr) = 0;
+    spr->box_left = 0;
+    spr->box_right = spr->width;
+    spr->box_top = 0xb;
+    spr->box_bottom = spr->height;
+    spr->flags |= 0x50;
+    spr->draw_flags |= 1;
+    spr->state = 0xb;
     return 1;
 }
 
@@ -871,8 +879,10 @@ int DemoDecorProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: the game-over block: the original loads 1 into ax (and zero again afterwards); this
- * build keeps 0 in ax and puts 1 in cx (same in PlayerDieProc). */
+/* GAME_OVER_TYPES: in the game-over block (here and in PlayerDieProc) the original loads 1 into ax
+ * and zero again afterwards: it does not keep the 0 in ax for g_busy and g_vehiclePasses. Storing
+ * those two as unsigned gives exactly that. Not a header type (unsigned there breaks
+ * MainWndProc), so the cause is not known; the casts reproduce it. */
 /* 2:690c */
 /* the end of the game (and of a life lost for good): the Monolith (image 0x2D) and the
  * MicroMan animation of table 0AC0, with music MICRO1.M03; a key or the time running out ends it */
@@ -915,8 +925,8 @@ int GameEndProc(WAPSPRITE FAR *spr)
         g_noGame = 1;
         g_musicPokesEnding = 1;
         g_titleStage = -1;
-        g_busy = 0;
-        g_vehiclePasses = 0;
+        *(unsigned *)&g_busy = 0;            /* see GAME_OVER_TYPES above */
+        *(unsigned *)&g_vehiclePasses = 0;
     }
     if (spr->image != 0x2d) {
         v = g_endingAnim[spr->step++];
@@ -951,9 +961,11 @@ int GameEndProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: the original keeps 0 in ax from f72 on (and PlayerProc in dx:si); this build uses
- * immediate zeros and merges f72/move_flags into one dword store. The rest (width/height first,
- * box from spr->width/height - 4 / - 1, the delayed width/height stores) matches. */
+/* f72 and move_flags are stored as ints here: the original keeps the 0 in ax from f72 on for the
+ * box/body fields and f2a (all int), so in this function they have the same type. The header
+ * has them unsigned (G_enemies.c needs f72 unsigned next to state): see the report. */
+#define INT_F72(s) (*(int FAR *)&(s)->f72)
+#define INT_MOVE_FLAGS(s) (*(int FAR *)&(s)->move_flags)
 /* 2:6ab8 */
 int PlayerInit(WAPSPRITE FAR *spr)
 {
@@ -971,8 +983,8 @@ int PlayerInit(WAPSPRITE FAR *spr)
     spr->fall_table = g_playerFallSteps;
     spr->state = 2;
     spr->prev_state = -1;
-    spr->f72 = 0;
-    spr->move_flags = 0;
+    INT_F72(spr) = 0;
+    INT_MOVE_FLAGS(spr) = 0;
     spr->proc = PlayerProc;
     spr->proc_default = PlayerProc;
     spr->proc_hit = PlayerHurtProc;
@@ -996,58 +1008,19 @@ int PlayerInit(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: not worked on yet (2154 bytes); this is the port's code translated. */
+/* differs: matches up to 2:7019 (the init block placed last as the else of 'state != 1',
+ * move_flags &= ~0x80 / ~0x18: byte ands). From there: the original lays out the movement
+ * chain as ladder (6), left, right, else (with a 'state == 7' test: ducking keeps its state),
+ * then the jump/fall (4, 5) block last, falling into the state switch (a real switch: sub/dec
+ * chain, the standing default first). Putting 4/5 last as the else of 'state != 4 && != 5' was
+ * tried: this build then puts the switch right after the ladder block. Not done yet. */
 /* 2:6bc4 */
 /* the player. f70 is the state: 2 standing, 3 walking, 4 jumping, 5 falling, 6 on a ladder,
  * 7 ducking, 0x63 appearing. The keys are g_keyLeft left, g_keyRight right, g_keyUp up, g_keyDown down, g_keyJump
  * jump, g_keyFire and g_keyFire2 fire. */
 int PlayerProc(WAPSPRITE FAR *spr)
 {
-    if (spr->state == 1) {
-        g_player = spr;
-        spr->image = 1;
-        spr->frame = 0xd;
-        spr->x = 0x33;
-        spr->y = 0xf2;
-        spr->width = 10;
-        spr->height = 0x22;
-        spr->jump_count = 0;
-        spr->jump_rise = 5;
-        spr->jump_len = 0xa;
-        spr->jump_table = g_playerJumpSteps;
-        spr->fall_count = 0;
-        spr->fall_accel = 2;
-        spr->fall_max = 8;
-        spr->fall_table = g_playerFallSteps;
-        spr->state = 0x63;
-        spr->f72 = 0;
-        spr->move_flags = 0;
-        spr->facing = 6;
-        spr->proc_hit = PlayerHurtProc;
-        spr->proc_killed = PlayerDieProc;
-        spr->energy = 0xa;
-        spr->box_left = 0;
-        spr->box_right = spr->width;
-        spr->box_top = 0;
-        spr->box_bottom = spr->height - 4;
-        spr->body_left = 0;
-        spr->body_right = spr->width;
-        spr->body_top = 0;
-        spr->body_bottom = spr->height - 1;
-        spr->clip_left = spr->x;
-        spr->clip_right = spr->x - 1;
-        spr->clip_top = spr->y;
-        spr->clip_bottom = spr->y;
-        spr->gun_x = 0x11;
-        spr->gun_y = -7;
-        spr->f2a = 0;
-        spr->wait = 4;
-        spr->anim_step = 0;
-        g_jumpLength = 7;
-        g_powerUp = 0;
-        g_stillFrames = 0;
-        return 1;
-    }
+    if (spr->state != 1) {
 
     /* the power-up running out */
     if (g_powerUpFrames > 0) {
@@ -1070,7 +1043,7 @@ int PlayerProc(WAPSPRITE FAR *spr)
     spr->timer2--;
     if (spr->timer == 0 && (spr->move_flags & 0x80)) {
         spr->prev_state = 0;
-        spr->move_flags &= 0x7f;
+        spr->move_flags &= ~0x80;
     }
     if (g_invulnFrames > 0) {
         g_invulnFrames--;
@@ -1152,7 +1125,7 @@ int PlayerProc(WAPSPRITE FAR *spr)
     if (g_keyDown) {
         spr->move_flags |= 0x18;
     } else {
-        spr->move_flags &= 0xe7;
+        spr->move_flags &= ~0x18;
         if (spr->state == 7)
             spr->state = 2;
     }
@@ -1326,6 +1299,50 @@ int PlayerProc(WAPSPRITE FAR *spr)
     spr->gun_x = 0x11;
     spr->gun_y = -7;
     return 1;
+    }
+    g_player = spr;
+    spr->image = 1;
+    spr->frame = 0xd;
+    spr->x = 0x33;
+    spr->y = 0xf2;
+    spr->width = 10;
+    spr->height = 0x22;
+    spr->jump_count = 0;
+    spr->jump_rise = 5;
+    spr->jump_len = 0xa;
+    spr->jump_table = g_playerJumpSteps;
+    spr->fall_count = 0;
+    spr->fall_accel = 2;
+    spr->fall_max = 8;
+    spr->fall_table = g_playerFallSteps;
+    spr->state = 0x63;
+    INT_F72(spr) = 0;
+    INT_MOVE_FLAGS(spr) = 0;
+    spr->facing = 6;
+    spr->proc_hit = PlayerHurtProc;
+    spr->proc_killed = PlayerDieProc;
+    spr->energy = 0xa;
+    spr->box_left = 0;
+    spr->box_right = spr->width;
+    spr->box_top = 0;
+    spr->box_bottom = spr->height - 4;
+    spr->body_left = 0;
+    spr->body_right = spr->width;
+    spr->body_top = 0;
+    spr->body_bottom = spr->height - 1;
+    spr->clip_left = spr->x;
+    spr->clip_right = spr->x - 1;
+    spr->clip_top = spr->y;
+    spr->clip_bottom = spr->y;
+    spr->gun_x = 0x11;
+    spr->gun_y = -7;
+    spr->f2a = 0;
+    spr->wait = 4;
+    spr->anim_step = 0;
+    g_jumpLength = 7;
+    g_powerUp = 0;
+    g_stillFrames = 0;
+    return 1;
 }
 
 /* 2:742e */
@@ -1391,7 +1408,7 @@ int PlayerHurtProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: only the game-over block (1 in ax / cx), as in GameEndProc. */
+/* the game-over block: see GAME_OVER_TYPES at GameEndProc */
 /* 2:7572 */
 /* the player dies: bursts into explosions (f70 0xC), falls off the screen (0xA), and the
  * game ends (menu command 839 and the end sprite 2:690C) */
@@ -1448,8 +1465,8 @@ int PlayerDieProc(WAPSPRITE FAR *spr)
                 g_noGame = 1;
                 g_musicPokesEnding = 1;
                 g_titleStage = -1;
-                g_busy = 0;
-                g_vehiclePasses = 0;
+                *(unsigned *)&g_busy = 0;
+                *(unsigned *)&g_vehiclePasses = 0;
             }
         }
     }
@@ -1477,8 +1494,8 @@ int DemoPlayerProc(WAPSPRITE FAR *spr)
         spr->fall_max = 8;
         spr->fall_table = g_playerFallSteps;
         spr->state = 0x63;
-        spr->f72 = 0;
-        spr->move_flags = 0;
+        INT_F72(spr) = 0;
+        INT_MOVE_FLAGS(spr) = 0;
         spr->facing = 6;
         spr->proc_hit = EnemyHurtProc;
         spr->proc_killed = EnemyDieProc;
@@ -1531,14 +1548,17 @@ int DemoPlayerProc(WAPSPRITE FAR *spr)
     return PlayerProc(spr);
 }
 
-/* differs: not worked on much: the original keeps spr in es:si (les) through the start; this
- * build reloads es. */
+/* differs: only the start: the original loads spr with les si and keeps es through the init
+ * block; this build loads si and es apart and reloads es before the two timer2 tests (8 bytes
+ * more). It comes from the target test (any spr->target->... there does it, a plain !spr->target
+ * gives les si); its forms tried (&&/||, nested if with goto) change nothing. The rest matches
+ * (shifted): abs() for the distances, max(unsigned, 4) for the half sizes (sbb), no local for the
+ * target (lds di once). */
 /* 2:78f8 */
 /* the homing shot (power-up 4): steers at its target (f9a), picking a new one now and then */
 int HomingShotProc(WAPSPRITE FAR *spr)
 {
-    WAPSPRITE FAR *t;
-    int vx, vy, dx, dy, halfw, halfh;
+    int vx, vy, halfh, halfw, dx, dy;
 
     if (spr->state == 1) {
         spr->image = 0x23;
@@ -1576,11 +1596,10 @@ int HomingShotProc(WAPSPRITE FAR *spr)
     if (spr->timer2 <= 0) {
         vx = spr->f58;
         vy = spr->f5a;
-        t = spr->target;
-        dx = t->x - spr->x;
-        dy = t->y - spr->y;
-        halfw = (unsigned)t->width < 4 ? 4 : t->width;
-        halfh = (unsigned)t->height < 4 ? 4 : t->height;
+        dx = spr->target->x - spr->x;
+        dy = spr->target->y - spr->y;
+        halfw = max((unsigned)spr->target->width, 4);
+        halfh = max((unsigned)spr->target->height, 4);
 
         if (dx > 6) {
             if (++vx > 6)
@@ -1605,8 +1624,7 @@ int HomingShotProc(WAPSPRITE FAR *spr)
             vy++;
         }
 
-        if (vx == 0 && vy == 0 && (int)(dy < 0 ? -dy : dy) < halfh
-            && (int)(dx < 0 ? -dx : dx) < halfw) {
+        if (vx == 0 && vy == 0 && abs(dy) < halfh && abs(dx) < halfw) {
             spr->state = 1;                   /* on the target: burst */
             spr->proc = SmallPuffProc;
             return 1;
@@ -1647,7 +1665,9 @@ int HomingShotProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* differs: not worked on yet; this is the port's code translated. */
+/* differs: only si/di: the original keeps s in si and player in di, this build the other way
+ * round (the unexplained si/di case; a register local, a second local and a local copy of player
+ * do not change it). Everything else matches, with damage unsigned (UDAMAGE). */
 /* 2:7bf0 */
 /* the player fires, by the power-up in use (g_powerUp): 1 a big shot, 3 three shots, 4 a homing
  * shot, anything else one shot */
@@ -1672,7 +1692,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->f5a = 0;
         s->y = player->y + player->gun_y;
-        s->damage = 4;
+        UDAMAGE(s) = 4;
         s->image = 0x29;
     } else if (g_powerUp == 3) {
         s = WAP_AddSprite(g_wap, PlayerShotProc, 1, 4);
@@ -1690,7 +1710,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->f5a = 0;
         s->y = player->y + player->gun_y;
-        s->damage = 1;
+        UDAMAGE(s) = 1;
 
         s = WAP_AddSprite(g_wap, PlayerShotProc, 1, 4);
         if (!s)
@@ -1706,7 +1726,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->y = player->y + player->gun_y;
         s->f5a = -1;
-        s->damage = 1;
+        UDAMAGE(s) = 1;
 
         s = WAP_AddSprite(g_wap, PlayerShotProc, 1, 4);
         if (!s)
@@ -1722,7 +1742,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->y = player->y + player->gun_y;
         s->f5a = 1;
-        s->damage = 1;
+        UDAMAGE(s) = 1;
     } else if (g_powerUp == 4) {
         s = WAP_AddSprite(g_wap, HomingShotProc, 1, 4);
         if (!s)
@@ -1739,7 +1759,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->f5a = 0;
         s->y = player->y + player->gun_y;
-        s->damage = 1;
+        UDAMAGE(s) = 1;
         s->timer = 200;
         s->timer2 = Rand_Range(5, 7);
         s->target = WAP_RandomSprite(g_wap, 666);
@@ -1759,7 +1779,7 @@ int PlayerFire(WAPSPRITE FAR *player)
         }
         s->f5a = 0;
         s->y = player->y + player->gun_y;
-        s->damage = 1;
+        UDAMAGE(s) = 1;
     }
     /* the firing picture for a while */
     if (!(player->move_flags & 0x80))
@@ -1791,29 +1811,9 @@ int PlayerShotHitProc(WAPSPRITE FAR *spr)
     return 1;
 }
 
-/* WAVEMIX.DLL */
-#define WMIX_FILE           0x0001
-#define WMIX_RESOURCE       0x0002
-#define WMIX_ALL            0x0001
-#define WMIX_OPENCOUNT      0x0002
-#define WMIX_CLEARQUEUE     0x0001
-#define WMIX_HIGHPRIORITY   0x0004
-#define WMIX_USELRUCHANNEL  0x0002
-HWAVEMIX FAR PASCAL WaveMixInit(void);
-UINT FAR PASCAL WaveMixActivate(HWAVEMIX mix, BOOL activate);
-LPMIXWAVE FAR PASCAL WaveMixOpenWave(HWAVEMIX mix, LPCSTR name, HINSTANCE inst, DWORD flags);
-UINT FAR PASCAL WaveMixOpenChannel(HWAVEMIX mix, int channel, DWORD flags);
-UINT FAR PASCAL WaveMixPlay(MIXPLAYPARAMS FAR *params);
-UINT FAR PASCAL WaveMixFlushChannel(HWAVEMIX mix, int channel, DWORD flags);
-UINT FAR PASCAL WaveMixCloseChannel(HWAVEMIX mix, int channel, DWORD flags);
-UINT FAR PASCAL WaveMixFreeWave(HWAVEMIX mix, LPMIXWAVE wave);
-UINT FAR PASCAL WaveMixCloseSession(HWAVEMIX mix);
-void FAR PASCAL WaveMixPump(void);
 
 
-/* differs: only the MIXPLAYPARAMS stores: the original writes dword [0x0a] = 0x00070000
- * (hWndNotify 0, dwFlags low 7) and dword [0x0e] = 0 (dwFlags high, wLoops); no order of the
- * six field stores found gives that. */
+/* the MIXPLAYPARAMS stores become two 32-bit moves only with STRICT (hWndNotify a pointer) */
 /* 2:80de */
 void Sound_Init(HINSTANCE inst, HWND hwnd)
 {
@@ -1825,7 +1825,7 @@ void Sound_Init(HINSTANCE inst, HWND hwnd)
     g_soundWnd = hwnd;
     memset(g_effectWaves, 0, sizeof g_effectWaves);
     memset(g_waveData, 0, sizeof g_waveData);
-    memset(g_waveRes, 0, sizeof g_waveRes);
+    memset((void *)g_waveRes, 0, sizeof g_waveRes);
 
     if (waveOutGetNumDevs() == 0) {
         g_waveDevice = 0;

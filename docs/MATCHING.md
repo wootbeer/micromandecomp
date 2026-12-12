@@ -99,9 +99,13 @@ What has been learnt about the source's shape (each found by trying until a func
 - Write fields directly (`spr->frame--`, `spr->y` everywhere) rather than through local copies;
   table lookups are written again, not kept in a local.
 - Locals are set where they are first needed, not where they are declared.
-- Two constant stores become one 32-bit move only when the two fields have different types;
-  fields of the same type share a zero register. The order of the stores matters
-  (`i = 0; drawn = 0;` merges, the other order does not).
+- Two zero stores to locals become one 32-bit move (`xor eax,eax; mov dword`) when the two
+  have the same type and the one at the higher address is assigned first
+  (`for (i = 0, drawn = 0; ...)` with both int). Between globals, the same type shares a zero
+  register instead. Runs of zero stores are sorted by type, not kept in source order: in
+  `WAP_ChangeRoom` k has to be int for its store to come before rr's and cc's.
+- The tile is read into a local, then the index stepped, then the call:
+  `tile = r->tile_map[k]; k++; pat = WAP_AddPat(..., tile);`.
 - `ok = x != y ? FALSE : TRUE;` gives the original's branch layout; clamps are ternaries
   (`x = x > 10 ? 10 : x`), the timer clamp is `max()` then `min()`.
 - `lea reg,[constant]` in the original: a field was set to a constant early and read back.
@@ -125,12 +129,24 @@ What has been learnt about the source's shape (each found by trying until a func
 - Some functions were compiled without optimisation (`__AHINCR`, `mov ax, 0`, `jne +3; jmp`):
   wrap them in `#pragma optimize("", off)` / `#pragma optimize("", on)` (`WAP_CopyPage`).
 
-**Not yet explained:** in about ten functions the only difference is which of si and di holds a
-pointer (or one local more on the stack). No source change found so far moves it; it may be a
-different release of the compiler than Visual C++ 1.52c.
+**si, di and stack slots** follow a variable's live range as the register allocator sees it,
+before dead code is folded away. A use after the loop, even one the compiler later drops, moves a
+variable from si to di or to another stack slot; use counts and declaration order make no
+difference. What matched: `return w ? TRUE : TRUE;` (`WAP_InitRooms`, w in di) and
+`return drawn >= 0 ? TRUE : TRUE;` (`WAP_SetRoom`, `WAP_DrawRoomLayer`: drawn at [bp-4], i at
+[bp-2]); `return n ? spr : spr;` moves n to memory in `WAP_SpawnObject`. The original statement
+is not known, but trying a dead use of the variable at the end is the first thing to do for a
+si/di swap. `goto fail;` instead of early returns also changes which variable gets a register.
+
+**Headers:** the original was built with `STRICT` (handles are pointer types), which is what
+makes some stores of handles merge into 32-bit moves (`MIXPLAYPARAMS` in `Sound_Init`);
+`wap16.h` defines it. Open question: `g_inGame`, `g_demoRunning`, `g_titleShowing`, `g_noGame`
+and `g_musicPokesEnding` match in `MainWndProc` only as unsigned but in I_player's functions
+only as int, so H_wndproc.c overrides them itself.
 
 **Bugs found in the port:** the floor gunner (2:0B0C) resets its shot counter when it starts a
-burst; the port did not (fixed).
+burst; the port did not (fixed). `PlayerProc` clears its flags with `&= ~0x80` and `&= ~0x18`
+(the port had `&= 0x7f`, the same in effect; changed to the original's form).
 
 Comparing whole executables
 ---------------------------
