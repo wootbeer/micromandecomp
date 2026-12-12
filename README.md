@@ -128,10 +128,11 @@ and the others open the menu.
 - Game: fast-forward speed (2x to 8x), rewind on or off, and the original's cheat keys.
 - Keyboard and Gamepad: what each key and button does. Enter (or A) on a box waits for the key or
   button to put there; Backspace clears it.
+- About: the port's version and credits.
 
 **Save states**: quick save (F5, or R3 on a gamepad) keeps the whole game as it is, anywhere, and
 quick load (F7, or L3) puts it back, also after the program has been closed: the state is in
-`micro1.st0` next to the saves. Both are also at the end of the Game menu (the menu button on a
+`micro1.st0` next to the saves. Both are also in the Port menu (the menu button on a
 touch screen, Back or Select on a gamepad). On a phone or handheld the game is also saved by
 itself when the app goes to the background, in its own slot (`micro1.st9`): Game > Load Autosave
 puts it back, as Android may close an app in the background without warning. A state file only
