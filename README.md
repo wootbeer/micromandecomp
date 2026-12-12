@@ -62,9 +62,12 @@ cmake --build build --config Release
   needed). On the Deck it starts full screen, and the controls are set up for its buttons.
 - **Android** (5.0 and later): `cd android`, then `./gradlew assembleRelease` (needs the Android SDK
   with NDK 26.3 and CMake 3.22.1; Android Studio installs them if you open the `android` folder).
-  The APK is `android/app/build/outputs/apk/release/app-release.apk`. On first start the app asks
-  for your MicroMan zip, the MICRO1 files, or their folder (or share the zip to it from a file
-  manager), and copies them in; after that it starts straight into the game. Touch the screen for
+  The APK is `android/app/build/outputs/apk/release/app-release.apk`. On first start the asset
+  picker asks for your MicroMan zip, the MICRO1 files, or their folder (folders under it and zips
+  in it are searched too), or share the zip to the app from a file manager. On devices with no
+  folder picker (Android TV) you can type the folder's path instead. The files are copied in with
+  a progress bar; after that the app starts straight into the game. To pick other files later,
+  long-press the app's icon and choose "Change game files". Touch the screen for
   the on-screen controls, or use a gamepad or keyboard. Handhelds with built-in controls (Retroid
   Pocket, AYN Odin, Anbernic and the like) work as gamepads, the setup screen included (d-pad and A).
   Nothing else needs installing: SDL2 and the C++ library are in the APK, which runs on 32- and
