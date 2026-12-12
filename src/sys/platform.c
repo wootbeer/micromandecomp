@@ -93,6 +93,14 @@ void plat_exit_now(void)
     exit(0);
 }
 
+const char *plat_version(void) { return PORT_VERSION; }
+
+void plat_open_url(const char *url)
+{
+    if (SDL_OpenURL(url) != 0)
+        plat_log("cannot open %s: %s", url, SDL_GetError());
+}
+
 uint32_t plat_ticks(void) { return SDL_GetTicks(); }
 void plat_wait(uint32_t ms) { if (ms) SDL_Delay(ms); }
 

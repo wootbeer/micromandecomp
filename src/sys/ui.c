@@ -204,6 +204,7 @@ static void text_box(int x, int y, int w, int h, const char *s, int align, uint3
 /* --- menus ------------------------------------------------------------------------------------ */
 
 static void settings_show(void);
+static void settings_about(void);
 
 typedef struct MenuItem {
     char text[64];
@@ -253,43 +254,30 @@ static W16Menu *the_menu;
 #define ID_QUICK_SAVE 0x7F02
 #define ID_QUICK_LOAD 0x7F03
 #define ID_LOAD_AUTOSAVE 0x7F04
+#define ID_ABOUT_PORT 0x7F05
 
-/* "Port Settings..." at the end of the Display menu (or the last menu but Help) */
-static void menu_add_settings(W16Menu *m)
+/* The port's own menu, before Help: the save states, Port Settings and About. The game's menus
+ * stay as the original has them. */
+static void menu_add_port(W16Menu *m)
 {
-    if (m->nbar < 1)
-        return;
-    MenuItem *pop = &m->bar[m->nbar > 1 ? m->nbar - 2 : 0];
-    for (int i = 0; i < m->nbar; i++)
-        if (strstr(m->bar[i].text, "Display"))
-            pop = &m->bar[i];
-    pop->sub = realloc(pop->sub, (pop->nsub + 2) * sizeof *pop->sub);
-    memset(&pop->sub[pop->nsub], 0, 2 * sizeof *pop->sub);
-    pop->nsub++;                        /* a separator */
-    MenuItem *it = &pop->sub[pop->nsub++];
-    it->id = ID_PORT_SETTINGS;
-    snprintf(it->text, sizeof it->text, "&Port Settings...\tF9");
-}
-
-/* Quick Save, Quick Load and Load Autosave at the end of the menu with the game's Restore (the
- * first menu if none has it): on a touch screen or a gamepad the menu is the way to them */
-static void menu_add_states(W16Menu *m)
-{
-    if (m->nbar < 1)
-        return;
-    MenuItem *pop = &m->bar[0];
-    for (int i = 0; i < m->nbar; i++)
-        for (int k = 0; k < m->bar[i].nsub; k++)
-            if (m->bar[i].sub[k].id == 1312)        /* IDM_RESTORE */
-                pop = &m->bar[i];
     static const struct { int id; const char *text; } add[] = {
-        {0, ""}, {ID_QUICK_SAVE, "&Quick Save\tF5"}, {ID_QUICK_LOAD, "Quick &Load\tF7"},
-        {ID_LOAD_AUTOSAVE, "Load &Autosave"},
+        {ID_QUICK_SAVE, "&Quick Save\tF5"}, {ID_QUICK_LOAD, "Quick &Load\tF7"},
+        {ID_LOAD_AUTOSAVE, "Load &Autosave"}, {0, ""},
+        {ID_PORT_SETTINGS, "Port &Settings...\tF9"}, {0, ""},
+        {ID_ABOUT_PORT, "A&bout MicroMan Port..."},
     };
-    int n = (int)(sizeof add / sizeof add[0]) - (state_files() ? 0 : 1);   /* no autosave */
-    pop->sub = realloc(pop->sub, (pop->nsub + n) * sizeof *pop->sub);
-    memset(&pop->sub[pop->nsub], 0, n * sizeof *pop->sub);
+    int at = m->nbar > 1 ? m->nbar - 1 : m->nbar;     /* before Help */
+    m->bar = realloc(m->bar, (m->nbar + 1) * sizeof *m->bar);
+    memmove(&m->bar[at + 1], &m->bar[at], (m->nbar - at) * sizeof *m->bar);
+    m->nbar++;
+    MenuItem *pop = &m->bar[at];
+    memset(pop, 0, sizeof *pop);
+    snprintf(pop->text, sizeof pop->text, "&Port");
+    int n = (int)(sizeof add / sizeof add[0]);
+    pop->sub = calloc(n, sizeof *pop->sub);
     for (int i = 0; i < n; i++) {
+        if (add[i].id == ID_LOAD_AUTOSAVE && !state_files())
+            continue;                           /* a 32-bit build has no autosave */
         MenuItem *it = &pop->sub[pop->nsub++];
         it->id = add[i].id;
         snprintf(it->text, sizeof it->text, "%s", add[i].text);
@@ -312,8 +300,7 @@ HMENU ui_load_menu(LPCSTR name)
     m->nbar = parse_menu(r->data, r->size, &p, &m->bar);
     if (!the_menu) {
         the_menu = m;
-        menu_add_states(m);
-        menu_add_settings(m);
+        menu_add_port(m);
     }
     return (HMENU)m;
 }
@@ -399,9 +386,11 @@ static void menu_choose(void)
     if (menu_sel < 0 || menu_sel >= pop->nsub || !item_usable(&pop->sub[menu_sel]))
         return;
     int id = pop->sub[menu_sel].id;
-    if (id == ID_PORT_SETTINGS) {
+    if (id == ID_PORT_SETTINGS || id == ID_ABOUT_PORT) {
         menu_close(0);                  /* the game stays paused as if the menu were open */
         settings_show();
+        if (id == ID_ABOUT_PORT)
+            settings_about();
         return;
     }
     menu_close(1);
@@ -1204,6 +1193,22 @@ void ui_status_text(LPCSTR s)
  * is open. */
 static int settings_up, settings_page, settings_sel, settings_slot, settings_pressed = -1;
 
+/* the pages: the platform's, then About (drawn here: who made the port, the link) */
+#define ABOUT_PAGE plat_page_count()
+#define PAGE_COUNT_ALL (plat_page_count() + 1)
+#define ABOUT_URL "https://github.com/wootbeer"
+static const char *const about_lines[] = {
+    "",
+    "Decompiled and ported by wootbeer",
+    "",
+    "The Adventures of MicroMan, Adventure 1:",
+    "Crazy Computers (1993) by Brian L. Goble",
+    "",
+    "Also: SDL2, ymfm, ymfmidi, DMXOPL, TinySoundFont,",
+    "DejaVu Sans Mono (see the licenses folder)",
+};
+#define ABOUT_LINES ((int)(sizeof about_lines / sizeof about_lines[0]))
+
 #define SET_ROW 22
 #define SET_W 460
 #define SET_TOP 57              /* the first row, below the caption and the page names */
@@ -1213,6 +1218,11 @@ static int settings_up, settings_page, settings_sel, settings_slot, settings_pre
 static int page_rows(int page, int *rows, int max)
 {
     int n = 0;
+    if (page == ABOUT_PAGE) {           /* one row: the link */
+        if (max > 0)
+            rows[n++] = -1;
+        return n;
+    }
     for (int i = 0; i < plat_setting_count() && n < max; i++)
         if (plat_setting_page(i) == page)
             rows[n++] = i;
@@ -1221,7 +1231,7 @@ static int page_rows(int page, int *rows, int max)
 
 static int max_page_rows(void)
 {
-    int rows[64], most = 0;
+    int rows[64], most = (ABOUT_LINES + 3) * 18 / SET_ROW + 1;    /* About's text and link */
     for (int p = 0; p < plat_page_count(); p++) {
         int n = page_rows(p, rows, 64);
         if (n > most)
@@ -1245,6 +1255,12 @@ static void settings_show(void)
     settings_slot = 0;
     settings_pressed = -1;
     w16_keys_release_all();
+}
+
+static void settings_about(void)
+{
+    settings_page = ABOUT_PAGE;
+    settings_sel = 0;
 }
 
 void ui_open_settings(void)
@@ -1276,9 +1292,19 @@ static void settings_done_rect(int *bx, int *by, int *bw, int *bh)
     *by = y + h - 10 - *bh;
 }
 
+static void about_link_rect(int *lx, int *ly, int *lw, int *lh)
+{
+    int x, y, w, h;
+    settings_rect(&x, &y, &w, &h);
+    *lw = text_width(ABOUT_URL) + 24;
+    *lh = 26;
+    *lx = x + (w - *lw) / 2;
+    *ly = y + SET_TOP + 4 + (ABOUT_LINES + 1) * 18;
+}
+
 static void settings_go_page(int dir)
 {
-    int n = plat_page_count();
+    int n = PAGE_COUNT_ALL;
     settings_page = (settings_page + n + dir) % n;
     settings_sel = 0;
     settings_slot = 0;
@@ -1289,6 +1315,10 @@ static int settings_key(int vk)
     int rows[64], n = page_rows(settings_page, rows, 64);
     int row = settings_sel < n ? rows[settings_sel] : -1;
     int slots = row >= 0 ? plat_setting_slots(row) : 0;
+    if (settings_page == ABOUT_PAGE && (vk == VK_RETURN || vk == VK_SPACE) && settings_sel == 0) {
+        plat_open_url(ABOUT_URL);
+        return 1;
+    }
     switch (vk) {
     case VK_UP:
         settings_sel = (settings_sel + n) % (n + 1);
@@ -1338,7 +1368,7 @@ static int settings_key(int vk)
 /* the page names along the top */
 static void tab_rect(int i, int *tx, int *ty, int *tw, int *th)
 {
-    int x, y, w, h, n = plat_page_count();
+    int x, y, w, h, n = PAGE_COUNT_ALL;
     settings_rect(&x, &y, &w, &h);
     *tw = (w - 16) / n;
     *th = 22;
@@ -1377,7 +1407,16 @@ static int settings_mouse(int mx, int my, int down)
         settings_close();               /* a click outside, as with the menu */
         return 1;
     }
-    for (int i = 0; i < plat_page_count(); i++) {
+    if (settings_page == ABOUT_PAGE) {
+        int lx, ly, lw, lh;
+        about_link_rect(&lx, &ly, &lw, &lh);
+        if (mx >= lx && mx < lx + lw && my >= ly && my < ly + lh) {
+            settings_sel = 0;
+            plat_open_url(ABOUT_URL);
+            return 1;
+        }
+    }
+    for (int i = 0; i < PAGE_COUNT_ALL; i++) {
         int tx, ty, tw, th;
         tab_rect(i, &tx, &ty, &tw, &th);
         if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
@@ -1387,7 +1426,7 @@ static int settings_mouse(int mx, int my, int down)
         }
     }
     int r = (my - (y + SET_TOP)) / SET_ROW;
-    if (my >= y + SET_TOP && r < n) {
+    if (settings_page != ABOUT_PAGE && my >= y + SET_TOP && r < n) {
         settings_sel = r;
         int row = rows[r], vx = x + SET_VX;
         if (plat_setting_slots(row)) {
@@ -1420,10 +1459,10 @@ static void settings_draw(void)
     text(x + (w - text_width(cap)) / 2, y + 3, cap, C_CAPTION_TEXT);
 
     /* the pages */
-    for (int i = 0; i < plat_page_count(); i++) {
+    for (int i = 0; i < PAGE_COUNT_ALL; i++) {
         int tx, ty, tw, th;
         tab_rect(i, &tx, &ty, &tw, &th);
-        const char *name = plat_page_name(i);
+        const char *name = i == ABOUT_PAGE ? "About" : plat_page_name(i);
         if (i == settings_page) {
             fill(tx, ty, tw - 2, th, C_FACE);
             frame(tx, ty, tw - 2, th, C_BLACK);
@@ -1436,7 +1475,22 @@ static void settings_draw(void)
 
     int rows[64], n = page_rows(settings_page, rows, 64);
     int vx = x + SET_VX, vw = x + w - 12 - vx;
-    for (int r = 0; r < n; r++) {
+    if (settings_page == ABOUT_PAGE) {
+        char head[64];
+        snprintf(head, sizeof head, "MicroMan port %s", plat_version());
+        text(x + (w - text_width(head)) / 2, y + SET_TOP + 4, head, C_BLACK);
+        for (int i = 0; i < ABOUT_LINES; i++)
+            text(x + (w - text_width(about_lines[i])) / 2, y + SET_TOP + 4 + i * 18, about_lines[i],
+                 C_BLACK);
+        int lx, ly, lw, lh;
+        about_link_rect(&lx, &ly, &lw, &lh);
+        int sel = settings_sel == 0;
+        fill(lx, ly, lw, lh, sel ? C_HILITE : C_WHITE);
+        frame(lx, ly, lw, lh, sel ? C_BLACK : C_SHADOW);
+        text(lx + 12, ly + (lh - 16) / 2, ABOUT_URL, sel ? C_WHITE : C_HILITE);
+        n = 1;
+    }
+    for (int r = 0; r < n && settings_page != ABOUT_PAGE; r++) {
         int i = rows[r];
         int ry = y + SET_TOP + r * SET_ROW;
         int sel = r == settings_sel, ed = plat_setting_editable(i);
@@ -1483,7 +1537,9 @@ static void settings_draw(void)
     int bx, by, bw, bh;
     settings_done_rect(&bx, &by, &bw, &bh);
     int row = settings_sel < n ? rows[settings_sel] : -1;
-    const char *hint = row >= 0 && plat_setting_capturing(row) >= 0
+    const char *hint = settings_page == ABOUT_PAGE
+        ? "Enter or A: open the page in the browser   Tab, LB, RB: pages"
+        : row >= 0 && plat_setting_capturing(row) >= 0
         ? "Press the key or button to use (Esc leaves it as it was)"
         : row >= 0 && plat_setting_slots(row)
         ? "Enter or A: change   Backspace: clear   Tab, LB, RB: pages"
