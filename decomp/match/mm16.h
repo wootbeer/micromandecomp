@@ -34,7 +34,7 @@ int WAP_ReadImage(WAP FAR *w, LPCSTR file, unsigned index, unsigned slot);      
 int WAP_LoadImage(WAP FAR *w, LPCSTR file);                                                          /* 1:4108 */
 int WAP_InitSprites(WAP FAR *w, unsigned n2, unsigned n1, unsigned n3, unsigned n4, unsigned n5, unsigned n6, unsigned n7, int f85ca); /* 1:416e */
 WAPSPRITE FAR *WAP_AddSprite(WAP FAR *w, SPRITEPROC proc, int f02, int cls);                         /* 1:432e */
-int WAP_DelSprites(WAP FAR *w, int cls);                                                             /* 1:4522 */
+int WAP_DelSprites(WAP FAR *w, unsigned cls);                                                        /* 1:4522 */
 int WAP_DelSprite(WAP FAR *w, WAPSPRITE FAR *spr);                                                   /* 1:475e */
 WAPSPRITE FAR *WAP_RandomSprite(WAP FAR *w, int key);                                                /* 1:4816 */
 int WAP_MoveSprites(WAP FAR *w);                                                                     /* 1:48fe */
@@ -96,8 +96,8 @@ void Music_Stop(void);                                                          
 void Music_Replay(void);                                                                             /* 1:be64 */
 void Music_Pause(void);                                                                              /* 1:bee0 */
 void Music_Resume(void);                                                                             /* 1:bf0a */
-BOOL WAP_MergeRects(const int *a, unsigned ka, const int *b, unsigned kb, int dx, int dy, int *out); /* 2:a220 */
-BOOL WAP_LoadPageRLE(WAP FAR *w, HFILE f, const BITMAPINFOHEADER *bih, int page);                    /* 2:a30c */
+BOOL WAP_MergeRects(const int FAR *a, unsigned ka, const int FAR *b, unsigned kb, int dx, int dy, int FAR *out); /* 2:a220 */
+BOOL WAP_LoadPageRLE(WAP FAR *w, HFILE f, const BITMAPINFOHEADER FAR *bih, int page);                /* 2:a30c */
 WAP FAR *WAP_Init(HWND hwnd, int arg);                                                               /* 2:a602 */
 void WAP_Done(WAP FAR *w);                                                                           /* 2:a77a */
 

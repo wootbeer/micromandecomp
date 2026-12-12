@@ -115,6 +115,12 @@ PARAM_TYPES = [(r'\bint16_t\b', 'int'), (r'\buint16_t\b', 'unsigned'), (r'\bint3
                (r'\buint32_t\b', 'DWORD'), (r'\buint8_t\b', 'BYTE'),
                (r'\b(WAP|WAPSPRITE|WAPPAT|WAPOBJ|WAPROOM|WAPIMAGE|WAPTILE)\s*\*', r'\1 FAR *'),
                (r'\bvoid\s*\*', 'void FAR *'), (r'\bLRESULT\b', 'LONG')]
+# prototypes whose 16-bit types are not what the port's types suggest (found while matching)
+OVERRIDES = {
+    'WAP_MergeRects': 'BOOL WAP_MergeRects(const int FAR *a, unsigned ka, const int FAR *b, unsigned kb, int dx, int dy, int FAR *out)',
+    'WAP_DelSprites': 'int WAP_DelSprites(WAP FAR *w, unsigned cls)',
+    'WAP_LoadPageRLE': 'BOOL WAP_LoadPageRLE(WAP FAR *w, HFILE f, const BITMAPINFOHEADER FAR *bih, int page)',
+}
 PASCAL = re.compile(r'^(Dlg\w+|MainWndProc|WinMain)$')
 
 
@@ -134,7 +140,7 @@ def prototypes(path):
         if not addr:
             continue
         decl, name = m.group(2), m.group(3)
-        decl = to16(decl)
+        decl = OVERRIDES.get(name, to16(decl))
         if PASCAL.match(name):
             decl = decl.replace(name + '(', 'FAR PASCAL ' + name + '(', 1)
         out.append(f'{decl};{" " * max(1, 100 - len(decl))}/* {addr} */')

@@ -198,8 +198,11 @@ def compare(name, seg, off, obj):
     if got is None:
         return f'{name}: not in the object file', False
     code, cfix = got
-    # padding the compiler leaves at the end (a nop to an even address) is not the function
     want, efix = exe_function(seg, off, len(code))
+    # the byte that pads an odd-length function to an even address is not part of it: a nop
+    # (90) from the compiler, 00 in MICRO1.EXE (the linker's fill) or nothing at a segment's end
+    if len(code) % 2 == 0 and code[-1:] == b'\x90' and (want[-1:] == b'\x00' or len(want) < len(code)):
+        code, want = code[:-1], want[:len(code) - 1]
     mask = cfix | efix
     bad = [i for i in range(len(code)) if i not in mask and (i >= len(want) or code[i] != want[i])]
     if not bad:
@@ -237,13 +240,10 @@ def check_file(path, flags=None):
 
 
 def all_funcs():
-    n = 0
-    for line in open(os.path.join(os.path.dirname(HERE), 'functions.txt')):
-        if ':' in line and not line.startswith('#'):
-            seg, off = line.split()[0].split(':')
-            if not (seg == '2' and 0x8a04 <= int(off, 16) < 0xa220):
-                n += 1
-    return n
+    """the game's and the engine's functions: every address in mm16.h's prototypes (the C run-time,
+    2:8A04-A220, is not among them)"""
+    text = open(os.path.join(os.path.dirname(HERE), 'match', 'mm16.h')).read()
+    return len(set(re.findall(r'/\* ([12]:[0-9a-f]{4}) \*/', text)))
 
 
 def status():
@@ -292,7 +292,8 @@ def main():
         print('\n'.join(disasm(code, 0, fix)))
         return 0
     data, out = compile_c(path, flags, include=os.path.join(os.path.dirname(os.path.abspath(path))))
-    msgs = [l for l in out.splitlines() if l.strip() and not l.lower().startswith(('microsoft', 'copyright', 't.c'))]
+    msgs = [l for l in out.splitlines()
+            if l.strip() and not l.lower().startswith(('microsoft', 'copyright')) and l.strip().lower() != 't.c']
     if msgs:
         print('\n'.join(msgs))
     if data is None:
