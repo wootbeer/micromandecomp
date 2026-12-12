@@ -115,11 +115,13 @@ lets go of its buttons. For one SDL doesn't know, put a `gamecontrollerdb.txt`
 first stick moves, buttons 1 and 4 (counting from 1) jump, 2 and 3 fire, 5 and 6 are the shoulders,
 and the others open the menu.
 
-**Port Settings** (F9) has five pages; Tab, or RB and LB, changes page.
+**Port Settings** (F9, or the Port menu) has six pages; Tab, or RB and LB, changes page.
 
 - Display: window or full screen; the picture's size (fit the window, whole multiples, or fill it);
   sharp or smooth pixels; a screen effect (scanlines, a CRT's stripes and dark corners, an LCD's
-  grid); and what fills the sides of a screen wider than the picture (black, or the picture blurred).
+  grid); and what fills the sides of a screen wider than the picture (black, or the picture blurred); and
+  whether to keep the white border around the play area that the original's window had (off by
+  default).
   The game's rooms are one screen each, the size of its window, so there is no more of a room to
   show on a wide screen.
 - Sound: the volume of everything, the music and the effects.

@@ -36,11 +36,12 @@ static struct {
     int smooth;
     int effect;                 /* screen effect: FX_NONE ... */
     int widescreen;
+    int border;                 /* show the game's white window around the play area */
     int ff_speed;               /* fast-forward: times the normal speed */
     int rewind;                 /* keep the last seconds for rewinding */
     int cheats;                 /* the original's cheat keys 1 to 6 */
     SoundSettings sound;
-} cfg = {0, 0, 0, 0, 0, 3, 1, 0, {100, 100, 100, ""}};
+} cfg = {0, 0, 0, 0, 0, 0, 3, 1, 0, {100, 100, 100, ""}};
 
 enum { FX_NONE, FX_SCANLINES, FX_CRT, FX_LCD, FX_COUNT };
 
@@ -131,6 +132,7 @@ static void load_settings(void)
     cfg.smooth = ini_int("Smooth", cfg.smooth);
     cfg.effect = clampi(ini_int("ScreenEffect", cfg.effect), 0, FX_COUNT - 1);
     cfg.widescreen = ini_int("Widescreen", cfg.widescreen);
+    cfg.border = clampi(ini_int("Border", cfg.border), 0, 1);
     cfg.ff_speed = clampi(ini_int("FastForward", cfg.ff_speed), 2, 8);
     cfg.rewind = ini_int("Rewind", cfg.rewind);
     cfg.cheats = ini_int("CheatKeys", cfg.cheats);
@@ -148,6 +150,7 @@ static void save_settings(void)
     ini_put_int("Smooth", cfg.smooth);
     ini_put_int("ScreenEffect", cfg.effect);
     ini_put_int("Widescreen", cfg.widescreen);
+    ini_put_int("Border", cfg.border);
     ini_put_int("FastForward", cfg.ff_speed);
     ini_put_int("Rewind", cfg.rewind);
     ini_put_int("CheatKeys", cfg.cheats);
@@ -164,7 +167,7 @@ static void apply_game_settings(void);
 static void apply_speed(void);
 
 /* the rows: a setting, an action's keys or gamepad buttons, or a reset */
-enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_EFFECT, SET_WIDESCREEN,
+enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_EFFECT, SET_WIDESCREEN, SET_BORDER,
        SET_VOLUME, SET_MUSIC_VOL, SET_EFFECTS_VOL, SET_MUSIC,
        SET_FF, SET_REWIND, SET_CHEATS,
        SET_KEYS, SET_KEYS_RESET = SET_KEYS + ACT_COUNT,
@@ -175,7 +178,7 @@ enum { PAGE_DISPLAY, PAGE_SOUND, PAGE_GAME, PAGE_KEYBOARD, PAGE_GAMEPAD, PAGE_CO
 
 static int row_page(int i)
 {
-    if (i <= SET_WIDESCREEN)
+    if (i <= SET_BORDER)
         return PAGE_DISPLAY;
     if (i <= SET_MUSIC)
         return PAGE_SOUND;
@@ -214,7 +217,7 @@ static int row_binding(int i, int *dev)
 const char *plat_setting_name(int i)
 {
     static const char *names[] = {"Display", "Picture size", "Picture filter", "Screen effect",
-                                  "Sides of a wide screen", "Volume", "Music volume", "Effects volume",
+                                  "Sides of a wide screen", "Game window border", "Volume", "Music volume", "Effects volume",
                                   "Music played by", "Fast-forward speed", "Rewind",
                                   "Cheat keys (1 to 6)"};
     int dev, act = row_binding(i, &dev);
@@ -283,6 +286,7 @@ void plat_setting_value(int i, char *buf, size_t size)
     case SET_FILTER: snprintf(buf, size, "%s", cfg.smooth ? "Smooth" : "Sharp pixels"); break;
     case SET_EFFECT: snprintf(buf, size, "%s", effects[cfg.effect]); break;
     case SET_WIDESCREEN: snprintf(buf, size, "%s", cfg.widescreen ? "Blurred picture" : "Black"); break;
+    case SET_BORDER: snprintf(buf, size, "%s", cfg.border ? "White, as the original" : "None"); break;
     case SET_VOLUME: snprintf(buf, size, "%d%%", cfg.sound.master); break;
     case SET_MUSIC_VOL: snprintf(buf, size, "%d%%", cfg.sound.music); break;
     case SET_EFFECTS_VOL: snprintf(buf, size, "%d%%", cfg.sound.effects); break;
@@ -324,6 +328,7 @@ void plat_setting_change(int i, int dir)
     case SET_FILTER: cfg.smooth = !cfg.smooth; break;
     case SET_EFFECT: cfg.effect = (cfg.effect + FX_COUNT + dir) % FX_COUNT; break;
     case SET_WIDESCREEN: cfg.widescreen = !cfg.widescreen; break;
+    case SET_BORDER: cfg.border = !cfg.border; break;
     case SET_VOLUME: cfg.sound.master = step_volume(cfg.sound.master, dir); break;
     case SET_MUSIC_VOL: cfg.sound.music = step_volume(cfg.sound.music, dir); break;
     case SET_EFFECTS_VOL: cfg.sound.effects = step_volume(cfg.sound.effects, dir); break;
@@ -346,6 +351,7 @@ void plat_settings_save(void)
 
 /* the settings the game and the states use */
 extern int16_t g_cheatMode;
+extern RECT g_viewRect;             /* the game's view in its window (the play area) */
 
 static void apply_game_settings(void)
 {
@@ -573,7 +579,7 @@ static void draw_effect(const SDL_Rect *r, int cw, int ch)
  * texture, then stretched) and darkened, instead of black. */
 static SDL_Texture *blur_tex;
 
-static void draw_sides(const SDL_Rect *r)
+static void draw_sides(const SDL_Rect *src, const SDL_Rect *r)
 {
     int ww, wh;
     SDL_GetRendererOutputSize(renderer, &ww, &wh);
@@ -586,11 +592,11 @@ static void draw_sides(const SDL_Rect *r)
     }
     SDL_SetTextureScaleMode(game_tex, SDL_ScaleModeLinear);
     if (blur_tex && SDL_SetRenderTarget(renderer, blur_tex) == 0) {
-        SDL_RenderCopy(renderer, game_tex, NULL, NULL);
+        SDL_RenderCopy(renderer, game_tex, src, NULL);
         SDL_SetRenderTarget(renderer, NULL);
         SDL_RenderCopy(renderer, blur_tex, NULL, NULL);
     } else {
-        SDL_RenderCopy(renderer, game_tex, NULL, NULL);     /* no render targets: just stretched */
+        SDL_RenderCopy(renderer, game_tex, src, NULL);      /* no render targets: just stretched */
     }
     SDL_SetTextureScaleMode(game_tex, cfg.smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -645,13 +651,18 @@ void plat_present(void)
     SDL_UpdateTexture(game_tex, NULL, pixels, cw * 4);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_Rect r;
-    picture_rect(&r, cw, ch);
+    /* the play area only (the game's view, 512x320), unless the white window around it is wanted */
+    SDL_Rect src = {0, 0, cw, ch}, r;
+    if (!cfg.border && g_viewRect.right > g_viewRect.left && g_viewRect.left >= 0 &&
+        g_viewRect.top >= 0 && g_viewRect.right < cw && g_viewRect.bottom < ch)
+        src = (SDL_Rect){g_viewRect.left, g_viewRect.top, g_viewRect.right - g_viewRect.left + 1,
+                         g_viewRect.bottom - g_viewRect.top + 1};
+    picture_rect(&r, src.w, src.h);
     if (cfg.widescreen)
-        draw_sides(&r);
-    SDL_RenderCopy(renderer, game_tex, NULL, &r);
+        draw_sides(&src, &r);
+    SDL_RenderCopy(renderer, game_tex, &src, &r);
     if (cfg.effect)
-        draw_effect(&r, cw, ch);
+        draw_effect(&r, src.w, src.h);
     if (ui_render(ui_pixels)) {
         SDL_UpdateTexture(ui_tex, NULL, ui_pixels, UI_W * 4);
         SDL_Rect u;
