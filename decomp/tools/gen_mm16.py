@@ -1,7 +1,6 @@
-"""Writes decomp/match/wap16.h: the WAP engine's records with the original's 16-bit layout, for the
-matching build, from the offset comments in src/wap/wap.h (each field's comment starts with its
-offset in the original). Fields are put at those offsets; gaps and fields whose 16-bit type is a
-different size are filled with byte arrays, and each record's size is checked when it compiles.
+"""Writes the matching build's 16-bit headers:
+  decomp/match/wap16.h  the WAP records, laid out by the offset comments in src/wap/wap.h
+  decomp/match/mm16.h   prototypes from wap.h and game.h, globals from data.h
 
   python decomp/tools/gen_mm16.py [--check]
 """
@@ -32,8 +31,7 @@ SCALAR.update({k: (k, v) for k, v in SIZES.items()})
 # fields whose 16-bit type is not what the port's type suggests (found while matching):
 # (record, field) -> C type
 FIELD_TYPES = {
-    # (width and height stay int: compared signed in FlyerProc; halving them is shr, so the
-    # original casts to unsigned there)
+    # width and height stay int: FlyerProc compares them signed and casts to unsigned to halve
     ('WAPSPRITE', 'f72'): 'unsigned',
     ('WAPSPRITE', 'flags'): 'int',              # zeroed together with int fields (WAP_AddSprite)
     ('WAPSPRITE', 'draw_flags'): 'int',
@@ -43,11 +41,6 @@ FIELD_TYPES = {
     ('WAPIMAGE', 'data'): 'BYTE _huge *',
     ('WAP', 'f262c'): 'HPALETTE',               # zeroed with f262a as one 32-bit store (InitPages)
 }
-
-# globals whose 16-bit type is not what data.h's suggests (none yet: g_inGame, g_demoRunning,
-# g_titleShowing, g_noGame and g_musicPokesEnding match in H_wndproc only as unsigned but in
-# I_player only as int, so H_wndproc overrides them itself; see docs/MATCHING.md)
-EXTERN_TYPES = {}
 
 FIELD = re.compile(r'^\s+((?:const\s+)?[A-Za-z_]\w*)\s*(\*?)\s*(\w+)\s*(?:\[([^\]]+)\])?\s*;\s*/\*\s*([0-9A-Fa-f]+)\b')
 
@@ -83,8 +76,7 @@ def emit(name, fields):
         nxt = fields[i + 1][0] if i + 1 < len(fields) else size
         span = nxt - off
         if span == 0:
-            # the same bytes under another name (a RECT over four ints): the parts are kept;
-            # use (RECT FAR *)&parts instead
+            # another name for the following fields (a RECT over four ints): keep the parts
             lines.append(f'    /* {field} ({typ}) is the fields that follow */')
             continue
         n = count or 1
@@ -188,9 +180,6 @@ def externs(path):
         m = re.match(r'^extern (.*?);\s*(/\*.*\*/)?', line)
         if m:
             decl = to16(m.group(1))
-            name = re.search(r'(\w+)\s*(?:\[[^\]]*\])?$', decl).group(1)
-            if name in EXTERN_TYPES:
-                decl = f'{EXTERN_TYPES[name]} {name}'
             out.append(f'extern {decl};')
     return out
 

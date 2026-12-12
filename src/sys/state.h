@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* a state being written, and one being read; each piece starts 8-byte aligned, so pointers in it
- * stay aligned and can be found (see state.c) */
+/* A state being written, and one being read. Each piece starts 8-byte aligned so the pointers in it
+ * can be found and rebased (see state.c). */
 typedef struct {
     uint8_t *p;
     size_t len, cap;
@@ -38,31 +38,27 @@ void w16_user_state_save(StateOut *o);
 void w16_user_state_load(StateIn *in);
 void w16_music_state_save(StateOut *o);
 void w16_music_state_load(StateIn *in);
-/* the ranges a state's pointers point into (state.c rebases them when a state is read from a
- * file): the windows, the EXE and its resource table */
+/* the memory ranges a state's pointers can point into, rebased when a state is read from a file */
 int w16_user_object_range(int i, const void **base, size_t *size);
 int w16_kernel_object_range(int i, const void **base, size_t *size);
 
-/* the game's clock (w16_user.c): what timers and GetTickCount count, at a speed in percent */
+/* the game's clock (w16_user.c), used by timers and GetTickCount; speed in percent */
 uint32_t w16_clock(void);
 void w16_set_speed(int percent);
-int w16_speed(void);
 uint32_t w16_ticks_done(void);
 
 /* from the platform */
 void state_request_save(int slot);
 void state_request_load(int slot);
-/* the autosave: its own slot, written when a phone or handheld puts the app in the background
- * (Android may then close it without warning) */
+/* the autosave slot, written when the app goes to the background (Android may then kill it) */
 #define STATE_AUTO_SLOT 9
 void state_request_autosave(void);
-/* whether states are written to files (64-bit builds): a 32-bit build keeps them until it closes,
- * and has no autosave */
+/* 1 if states are written to files (64-bit builds only); 32-bit builds keep them in memory */
 int state_files(void);
 void state_rewinding(int on);
 void state_set_rewind(int enabled);
 void state_set_speed(int percent);  /* the speed when not rewinding (fast-forward) */
-/* from the message loop, between the game's messages: does what was asked */
+/* called from the message loop between the game's messages: does the requested save/load/rewind */
 void state_safe_point(void);
 
 #endif

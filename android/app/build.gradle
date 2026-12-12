@@ -2,16 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
-// The version is the port's, from VERSION at the top of the repository. versionCode, which Android
-// (and app stores, Obtainium) compare to tell an update, is made from it: 1.2.3 is 10203.
+// Version from the repository's VERSION file. versionCode: 1.2.3 is 10203.
 def portVersion = rootProject.file('../VERSION').text.trim()
 def portVersionCode = portVersion.tokenize('.').collect { it as int }.with { it[0] * 10000 + it[1] * 100 + it[2] }
 
-// The release signing key: a keystore named by MICROMAN_KEYSTORE, with its passwords and alias in
-// MICROMAN_KEYSTORE_PASSWORD, MICROMAN_KEY_ALIAS and MICROMAN_KEY_PASSWORD (GitHub's release
-// workflow sets them from the repository's secrets). Without it the debug key is used, which is
-// fine for trying a build but not for releases: Android installs an update only if it is signed
-// with the same key as what is installed.
+// Release signing key from MICROMAN_KEYSTORE, MICROMAN_KEYSTORE_PASSWORD, MICROMAN_KEY_ALIAS and
+// MICROMAN_KEY_PASSWORD (see docs/RELEASING.md). Without them the debug key is used, which is fine
+// for testing but not for releases: updates must be signed with the same key.
 def releaseKeystore = System.getenv('MICROMAN_KEYSTORE')
 
 android {

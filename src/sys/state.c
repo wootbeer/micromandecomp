@@ -1,22 +1,16 @@
 /* state.c: save states and rewinding.
  *
- * A state is everything the game is: the arena (all it allocated: rooms, sprites, pages, images,
- * its DCs and palettes; see w16_kernel.c), its global variables (state_vars.c), and the parts of the
- * Windows layer it changes: the screen and palette, the timers and queued messages, the random
- * generator, the music playing. One is taken or put back only between the game's messages at the
- * top of its message loop, where nothing of the game is on the stack.
+ * A state holds the game's arena (w16_kernel.c), its global variables (state_vars.c) and the
+ * Windows-layer state it uses: screen, palette, timers, queued messages, random seed and music.
+ * States are only taken or restored at the top of the message loop, when no game code is on the
+ * stack.
  *
- * Quick save keeps the state in memory and writes it to micro1.st<slot> in the save folder. A state
- * holds pointers (into the arena, the program, the windows, the EXE's resources), and those are at
- * other addresses the next time the program runs: written to a file, every aligned word that points
- * into one of those ranges is noted as (range, offset), and moved to the same place in the range
- * when the file is read. Only a 64-bit build does this (there a word that is not a pointer can't be
- * mistaken for one); a 32-bit build keeps its states for the session only. A file from another
- * build of the program is refused.
+ * Quick save keeps the state in memory and also writes it to micro1.st<slot>. Pointers differ on
+ * the next run, so when writing a file every aligned word that points into a known range is stored
+ * as (range, offset) and rebased on load. This is only done on 64-bit builds, where a random word
+ * is unlikely to look like a pointer. Files from a different build are refused.
  *
- * Rewinding: after every tick the state is taken and only what changed is kept (the bytes XORed with
- * the state before, runs of zeros left out), for the last 30 seconds. Holding Rewind stops the
- * game's clock and puts them back one after another. */
+ * Rewind keeps, for each tick, the XOR against the previous state with zero runs left out. */
 #include "state.h"
 #include "w16_int.h"
 #include "ui.h"
@@ -119,8 +113,8 @@ static int put_back(const uint8_t *p, size_t len)
 
 /* --- pointers, for files ---------------------------------------------------------------------- */
 
-/* the ranges: 0 the arena, then the windows and the EXE's parts, last the program itself (code and
- * data, within 64 MB of one of its variables) */
+/* range 0 is the arena, then the windows and EXE parts, last the program itself (code and data,
+ * assumed within 64 MB of one of its variables) */
 #define MAX_RANGES 24
 typedef struct {
     uintptr_t base;
@@ -142,8 +136,7 @@ static int ranges(Range *r)
     return n;
 }
 
-/* the build: where some of the program's functions and variables are, from one of its variables;
- * any other build has them elsewhere */
+/* identifies the build: offsets between some functions and variables differ in any other build */
 static void build_id(int64_t id[4])
 {
     uintptr_t anchor = (uintptr_t)&game_state_var_count;
@@ -192,20 +185,20 @@ static size_t get_varint(const uint8_t **p, const uint8_t *end)
     return v;
 }
 
-/* a XOR b (b shorter or longer: zeros past its end), as runs: zeros, then bytes */
+/* a XOR b as (zero count, literal bytes) runs; the shorter one is padded with zeros */
 static void xor_encode(StateOut *o, const uint8_t *a, size_t alen, const uint8_t *b, size_t blen)
 {
     size_t len = alen > blen ? alen : blen, i = 0;
 #define X(k) ((uint8_t)(((k) < alen ? a[k] : 0) ^ ((k) < blen ? b[k] : 0)))
     while (i < len) {
         size_t z = i;
-        /* zero runs, a word at a time where both are there */
+        /* skip equal bytes, 8 at a time while both buffers have them */
         while (z + 8 <= alen && z + 8 <= blen && !memcmp(a + z, b + z, 8))
             z += 8;
         while (z < len && X(z) == 0)
             z++;
         size_t d = z;
-        /* bytes up to the next run of at least 8 zeros */
+        /* literal bytes up to the next run of at least 8 zeros */
         size_t zeros = 0;
         while (d < len) {
             if (X(d) == 0) {
@@ -266,7 +259,7 @@ static int write_file(int slot, const StateOut *st)
         return 0;
     Range r[MAX_RANGES];
     int nr = ranges(r);
-    /* the pointers: noted, and written as offsets in their range */
+    /* replace pointers with offsets in their range */
     uint8_t *copy = malloc(st->len ? st->len : 1);
     Reloc *rel = NULL;
     size_t nrel = 0, caprel = 0;
@@ -295,8 +288,7 @@ static int write_file(int slot, const StateOut *st)
             }
         }
     }
-    /* the file: magic, the build, counts, the relocations, then the state with its zero runs
-     * left out (XOR with nothing) */
+    /* file: magic, build id, counts, relocations, then the state with zero runs left out */
     StateOut code = {0};
     xor_encode(&code, copy, st->len, NULL, 0);
     StateOut file = {0};
@@ -349,7 +341,6 @@ static int read_file(int slot, StateOut *st)
         free(data);
         return 0;
     }
-    /* the header after the magic, in the aligned layout state_put wrote */
     StateIn in = {data, (size_t)size, sizeof STATE_MAGIC - 1, 0, 0};
     int64_t id[4], now[4];
     uint64_t counts[4];
@@ -363,9 +354,14 @@ static int read_file(int slot, StateOut *st)
         free(data);
         return 0;
     }
+    /* a bad count could overflow the multiply below */
+    if (counts[1] > in.len / sizeof(Reloc) || counts[2] > ((uint64_t)256 << 20)) {
+        free(data);
+        return 0;
+    }
     const Reloc *rel = state_peek(&in, (size_t)counts[1] * sizeof(Reloc));
     const uint8_t *code = state_peek(&in, (size_t)counts[3]);
-    if (!rel || !code || counts[2] > ((uint64_t)256 << 20)) {
+    if (!rel || !code) {
         free(data);
         return 0;
     }
@@ -400,7 +396,7 @@ int state_files(void)
 
 void state_request_autosave(void)
 {
-    if (FILE_STATES)                    /* one kept in memory would go with the app */
+    if (FILE_STATES)                    /* a state only in memory would die with the app */
         want_save = STATE_AUTO_SLOT;
 }
 
@@ -430,7 +426,15 @@ static size_t step_bytes;
 static uint32_t last_tick_seen, last_step_time;
 static int speed = 100;
 
-static void drop_oldest(void);
+static void drop_oldest(void)
+{
+    Step *s = &steps[step_first];
+    step_bytes -= s->code_len;
+    free(s->code);
+    s->code = NULL;
+    step_first = (step_first + 1) % REWIND_MAX;
+    step_count--;
+}
 
 static void clear_history(void)
 {
@@ -459,21 +463,11 @@ void state_rewinding(int on)
         return;
     rewinding = on;
     plat_log("rewind %s: %d steps kept (%u KB)", on ? "on" : "off", step_count, (unsigned)(step_bytes >> 10));
-    w16_set_speed(on ? 0 : speed);      /* the game stands still meanwhile */
+    w16_set_speed(on ? 0 : speed);      /* the game clock stops while rewinding */
     last_step_time = 0;
 }
 
-static void drop_oldest(void)
-{
-    Step *s = &steps[step_first];
-    step_bytes -= s->code_len;
-    free(s->code);
-    s->code = NULL;
-    step_first = (step_first + 1) % REWIND_MAX;
-    step_count--;
-}
-
-/* after a tick: the state, and what changed since the last */
+/* after a tick: take the state and keep what changed since the last one */
 static void remember(void)
 {
     static StateOut now;
@@ -490,7 +484,7 @@ static void remember(void)
         step_bytes += code.len;
         step_count++;
     }
-    /* now becomes last (swap the buffers) */
+    /* swap buffers so now becomes last */
     StateOut t = last;
     last = now;
     now = t;
@@ -518,8 +512,7 @@ static int step_back(void)
 
 void state_safe_point(void)
 {
-    /* the port's menu or settings being open does not stop the autosave: the app may not come
-     * back from the background (the game is at the top of its loop either way) */
+    /* the autosave runs even with a menu open: the app may not come back from the background */
     if (ui_active() && want_save != STATE_AUTO_SLOT)
         return;
     if (want_save >= 0) {
@@ -547,7 +540,7 @@ void state_safe_point(void)
             ok = put_back(slots[slot].p, slots[slot].len);
         ui_status_text(ok ? "Loaded" : slot_full[slot] ? "That state can't be loaded" : "Nothing saved yet");
         if (ok) {
-            /* the rewind history was of another time line */
+            /* the rewind history belongs to the old timeline */
             clear_history();
             last_tick_seen = w16_ticks_done();
         }

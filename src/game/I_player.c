@@ -1,22 +1,7 @@
-/* I_player.c: MICRO1.EXE 2:5644 to 2:8A04: system helpers, platforms and items, the player, sound.
- *
- * System information, timers and message helpers, random numbers, the behaviour procedures of the
- * moving platforms, power-ups, teleporters, spring boards, crumbling blocks, the ending, the player
- * (2:6BC4) and its shots, and the sound effects (WaveMix or sndPlaySound, the WAVE resources
- * GAME01WAV to GAME23WAV).
- *
- * Names of fields and globals are still the offsets (docs/CONVERTING.md); see docs/fields/I.md.
- * Sprite procedures take the sprite and return 1.
- */
+/* I_player.c: 2:5644 to 2:8A04 of MICRO1.EXE: system helpers, random numbers, platforms and
+ * items, the ending, the player and its shots, and the sound effects (WaveMix or sndPlaySound,
+ * the WAVE resources GAME01WAV to GAME23WAV). */
 #include "game.h"
-
-#include <stdio.h>
-#include <string.h>
-
-/* every animation and movement table of the game ends with this */
-#ifndef TBL_END
-
-#endif
 
 /* 2:5644: what kind of machine and display this is, and where Windows and the game are */
 int16_t Sys_GetMachineInfo(void)
@@ -40,7 +25,7 @@ int16_t Sys_GetMachineInfo(void)
 
     flags = GetWinFlags();
     if (!(flags & WF_STANDARD) && !(flags & WF_ENHANCED))
-        g_realMode = 1;                         /* real mode */
+        g_realMode = 1;
 
     desktop = GetDesktopWindow();
     dc = GetDC(desktop);
@@ -59,7 +44,7 @@ int16_t Sys_GetMachineInfo(void)
         planes = g_bitsPixel;
     if (planes > 8)
         planes = 8;
-    g_numColours = 1 << planes;                   /* number of colours */
+    g_numColours = 1 << planes;
     ReleaseDC(desktop, dc);
 
     g_textHeight = tm.tmHeight + tm.tmDescent;
@@ -70,7 +55,7 @@ int16_t Sys_GetMachineInfo(void)
     version = (WORD)GetVersion();           /* low byte major, high byte minor */
     version = (WORD)((version & 0xff) << 8 | version >> 8);
     if ((int16_t)version >= 0x30a)
-        g_win310 = 1;                         /* Windows 3.10 or later */
+        g_win310 = 1;
 
     if (!GetWindowsDirectory(g_winDir, 0x80))
         return 0;
@@ -81,8 +66,8 @@ int16_t Sys_GetMachineInfo(void)
     return 1;
 }
 
-/* 2:5796: run the game clock every ms milliseconds: the GTIMER DLL when there is one, or a plain
- * Windows timer (always for the default 55 ms) */
+/* 2:5796: runs the game clock every ms milliseconds: MICRO1.DLL's timer, or SetTimer at 55 ms.
+ * Never called: MainWndProc has its own copy. */
 int16_t Timer_Set(int16_t ms)
 {
     BOOL ok;
@@ -112,7 +97,7 @@ done:
     return 1;
 }
 
-/* 2:5828 (not called): yes/no question */
+/* 2:5828 (never called): yes/no question */
 int16_t Util_AskYesNo(const char *caption, const char *text)
 {
     if (MessageBox(g_mainWnd, text, caption, MB_YESNO | MB_ICONQUESTION) == IDYES)
@@ -120,7 +105,7 @@ int16_t Util_AskYesNo(const char *caption, const char *text)
     return 0;
 }
 
-/* 2:584E (not called): wait so many seconds */
+/* 2:584E (never called): waits so many seconds */
 void Util_Wait(int16_t seconds)
 {
     DWORD until = GetTickCount() + (int32_t)1000 * seconds;
@@ -129,13 +114,13 @@ void Util_Wait(int16_t seconds)
         ;
 }
 
-/* 2:587E (not called): message box with an information icon */
+/* 2:587E (never called): message box with an information icon */
 void Util_InfoBox(const char *text)
 {
     MessageBox(NULL, text, "MicroMan", MB_ICONASTERISK);
 }
 
-/* 2:5894 (not called): debug text at the top of the window */
+/* 2:5894 (never called): debug text at the top of the window */
 void Util_DebugText(const char *text)
 {
     RECT r;
@@ -144,13 +129,13 @@ void Util_DebugText(const char *text)
     DrawText(g_wap->hdc, text, (int)strlen(text), &r, 0);
 }
 
-/* 2:58E0 (not called): error message box */
+/* 2:58E0 (never called): error message box */
 void Util_ErrorBox(const char *text)
 {
     MessageBox(g_mainWnd, text, "MicroMan", MB_ICONHAND);
 }
 
-/* 2:58F8 (not called): debug message box with a number */
+/* 2:58F8 (never called): debug message box with a number */
 void Util_DebugInt(const char *text, int16_t value)
 {
     char buf[128];
@@ -159,7 +144,7 @@ void Util_DebugInt(const char *text, int16_t value)
     MessageBox(g_mainWnd, buf, "MicroMan", MB_ICONASTERISK);
 }
 
-/* 2:5926 (not called): debug message box with a long */
+/* 2:5926 (never called): debug message box with a long */
 void Util_DebugLong(const char *text, uint32_t value)
 {
     char buf[128];
@@ -168,7 +153,7 @@ void Util_DebugLong(const char *text, uint32_t value)
     MessageBox(g_mainWnd, buf, "MicroMan", MB_ICONASTERISK);
 }
 
-/* 2:5956 (not called): does the file exist */
+/* 2:5956 (never called): does the file exist */
 int16_t Util_FileExists(const char *path)
 {
     HFILE f = _lopen(path, OF_READ);
@@ -179,7 +164,7 @@ int16_t Util_FileExists(const char *path)
     return 1;
 }
 
-/* 2:597E (not called): replace a file name's extension (from the '.') with ext */
+/* 2:597E (never called): replaces a file name's extension with ext */
 int16_t Util_ReplaceExt(char *name, const char *ext)
 {
     int16_t i = 0;
@@ -188,8 +173,7 @@ int16_t Util_ReplaceExt(char *name, const char *ext)
     if ((int16_t)strlen(name) <= 0)
         return 0;
     c = name[0];
-    /* Bug kept: the loop's end test compares the character with 0x5D00, which a char never is,
-     * so a name without a '.' is searched past its end. */
+    /* original bug: c != 0x5d00 is never false, so a name without a '.' is searched past its end */
     while ((int16_t)(signed char)c != 0x5d00) {
         if (c == '.') {
             name[i] = 0;
@@ -202,20 +186,20 @@ int16_t Util_ReplaceExt(char *name, const char *ext)
     return 1;
 }
 
-/* 2:59FC: random number from lo to hi */
+/* 2:59FC: a random number from lo to hi */
 int16_t Rand_Range(int16_t lo, int16_t hi)
 {
     return (int16_t)(ms_rand() % (int16_t)(hi - lo + 1) + lo);
 }
 
-/* 2:5A18: true percent times in a hundred */
+/* 2:5A18: true `percent` times in a hundred */
 int16_t Rand_Chance(int16_t percent)
 {
     return ms_rand() % 100 < percent ? 1 : 0;
 }
 
-/* 2:5A34: moving platform that always moves, carrying what stands on it. f56 is the direction
- * (4 left, 6 right, 8 up, 2 down), f22 the steps each way, f2a the steps left. */
+/* 2:5A34: a moving platform that always moves, carrying its rider (f92). f22 is the steps each
+ * way, f2a the steps left. */
 int PlatformProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -293,7 +277,7 @@ int PlatformProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5BAA: moving platform that stops while something stands on it */
+/* 2:5BAA: a moving platform that stops while something stands on it */
 int PlatformStopProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -368,7 +352,7 @@ int PlatformStopProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5CE0: moving platform that moves only while something stands on it */
+/* 2:5CE0: a moving platform that moves only while something stands on it */
 int PlatformRideProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -446,7 +430,7 @@ int PlatformRideProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5E6A: power-up: spins, collected by 2:5EAC */
+/* 2:5E6A: a power-up */
 int PowerUpProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -461,7 +445,7 @@ int PowerUpProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5EAC: the player touched a power-up: f26 is the kind (1 to 5), which lasts g_powerUpFrames frames */
+/* 2:5EAC: the player touched a power-up of kind f26 (1 to 5) */
 int PowerUpTouchProc(WAPSPRITE *spr)
 {
     g_powerUp = spr->f26;
@@ -472,7 +456,7 @@ int PowerUpTouchProc(WAPSPRITE *spr)
         Sound_Play(5);
     }
     if (g_powerUp == 2) {
-        g_jumpLength = 0x1c;                      /* higher jumps */
+        g_jumpLength = 0x1c;
         Sound_Play(6);
     }
     if (g_powerUp == 3)
@@ -491,7 +475,7 @@ int PowerUpTouchProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5F54: the energy bar: its frame follows the player's energy (f50) a step at a time */
+/* 2:5F54: the energy bar: its frame follows the player's energy a step at a time */
 int EnergyBarProc(WAPSPRITE *spr)
 {
     uint16_t frame;
@@ -526,7 +510,7 @@ int EnergyBarProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:5FEE: teleporter: flickers, the player using it is handled by 2:6066 */
+/* 2:5FEE: a teleporter */
 int TeleporterProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -544,8 +528,8 @@ int TeleporterProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6066: teleporter in use: the player shrinks away (f70 0x16), goes to (f26, f28), and grows
- * back (f70 0xD). A teleporter to x 999 ends the game. */
+/* 2:6066: a teleporter in use: the player shrinks away, goes to (f26, f28) and grows back. A
+ * teleporter to x 999 ends the game. */
 int TeleporterTouchProc(WAPSPRITE *spr)
 {
     WAPSPRITE *s;
@@ -625,7 +609,7 @@ int TeleporterTouchProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:62E4: energy pick-up (image 0x37 small, 0x38 big), collected by 2:633C */
+/* 2:62E4: an energy pick-up (image 0x37 small, 0x38 big) */
 int EnergyItemProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -664,7 +648,7 @@ int EnergyItemTouchProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6394: spring board: pressed down by what stands on it (f92), then throws it up */
+/* 2:6394: a spring board: pressed down by its rider (f92), then throws it up */
 int SpringboardProc(WAPSPRITE *spr)
 {
     int16_t frame;
@@ -722,7 +706,7 @@ int SpringboardProc(WAPSPRITE *spr)
         if (spr->f92) {
             if (spr->f92->move_flags & 0x40) {
                 spr->f92->y -= 0x16;
-                g_longJump = 1;                 /* thrown: a long jump */
+                g_longJump = 1;
                 g_longJumpCount = 0;
                 spr->f92->state = 4;
                 spr->f92->jump_count = 0;
@@ -755,7 +739,7 @@ int SpringboardProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:65B4: save-game disk, used by 2:6602 */
+/* 2:65B4: a save-game disk */
 int SaveDiskProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -771,8 +755,8 @@ int SaveDiskProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6602: the player touched the save-game disk: save the game (menu command 1311) with the
- * player moved by (f26, f28), where the restored game starts */
+/* 2:6602: the player touched a save-game disk: saves the game with the player moved by
+ * (f26, f28), where a restored game starts */
 int SaveDiskTouchProc(WAPSPRITE *spr)
 {
     g_player->x += spr->f26;
@@ -784,8 +768,8 @@ int SaveDiskTouchProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6666: block that comes and goes: changes the room tile under it to f26, then back to f28.
- * f22 is the wait (random when 0). */
+/* 2:6666: a block that comes and goes: sets the room tile under it to f26, then to f28. f22 is
+ * the wait (random when 0). */
 int FlipTileProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -828,8 +812,8 @@ int FlipTileProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:67CC: invisible: now and then changes a random room tile of kind 1 to 3 to a random one of 1 to 4
- * (the flickering computer screens) */
+/* 2:67CC: invisible: now and then changes a random room tile 1 to 3 to a random tile 1 to 4.
+ * Never used: no object type has it. */
 int TileFlickerProc(WAPSPRITE *spr)
 {
     int16_t x, y, tile;
@@ -848,7 +832,7 @@ int TileFlickerProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6866: decoration animated from table 0AA8 at a random pace */
+/* 2:6866: the demo's decoration, animated by g_decorFrames at a random pace */
 int DemoDecorProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -875,8 +859,8 @@ int DemoDecorProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:690C: the end of the game (and of a life lost for good): the Monolith (image 0x2D) and the
- * MicroMan animation of table 0AC0, with music MICRO1.M03; a key or the time running out ends it */
+/* 2:690C: the end of the game, won or lost: the Monolith (image 0x2D) or the MicroMan animation
+ * (g_endingAnim) with music MICRO1.M03. A key or the time running out goes back to the title. */
 int GameEndProc(WAPSPRITE *spr)
 {
     int16_t v;
@@ -940,7 +924,7 @@ int GameEndProc(WAPSPRITE *spr)
             spr->wait = 0xa;
             spr->f22 ^= 1;
         }
-        spr->wait = 0;                       /* (overrides the 0xA just set) */
+        spr->wait = 0;                       /* overrides the 0xA just set */
         return 1;
     }
     spr->frame = g_monolithFrames[spr->step];
@@ -952,7 +936,7 @@ int GameEndProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6AB8: set the player sprite up (its procedures, boxes, jump tables) */
+/* 2:6AB8: sets the player sprite up again (after a restore) */
 int PlayerInit(WAPSPRITE *spr)
 {
     spr->image = 1;
@@ -994,9 +978,8 @@ int PlayerInit(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:6BC4: the player. f70 is the state: 2 standing, 3 walking, 4 jumping, 5 falling, 6 on a ladder,
- * 7 ducking, 0x63 appearing. The keys are g_keyLeft left, g_keyRight right, g_keyUp up, g_keyDown down, g_keyJump
- * jump, g_keyFire and g_keyFire2 fire. */
+/* 2:6BC4: the player. state: 2 standing, 3 walking, 4 jumping, 5 falling, 6 on a ladder,
+ * 7 ducking, 0x63 appearing. */
 int PlayerProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -1050,6 +1033,8 @@ int PlayerProc(WAPSPRITE *spr)
         if (--g_powerUpFrames == 0) {
             g_jumpLength = 7;
             if (g_powerUp == 5) {
+                /* original bug: clears hit_state, not flags. Harmless: g_invulnFrames runs out
+                 * at the same time and clears flags below */
                 spr->hit_state &= 0xffef;
                 spr->draw_flags &= 0xff7f;
             }
@@ -1353,7 +1338,7 @@ int PlayerShotProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:74BA: the player is hit (procedure while hurt): flashes (table 0CC8), then is safe for a while */
+/* 2:74BA: the player is hurt: flashes (g_hurtFrames), then can't be hurt for a while */
 int PlayerHurtProc(WAPSPRITE *spr)
 {
     int16_t frame;
@@ -1389,8 +1374,7 @@ int PlayerHurtProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:7572: the player dies: bursts into explosions (f70 0xC), falls off the screen (0xA), and the
- * game ends (menu command 839 and the end sprite 2:690C) */
+/* 2:7572: the player dies: puffs, falls off the screen, and the game ends (GameEndProc) */
 int PlayerDieProc(WAPSPRITE *spr)
 {
     WAPSPRITE *s;
@@ -1453,7 +1437,7 @@ int PlayerDieProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:7722: the player of the demo (title screen): presses keys at random */
+/* 2:7722: the demo's player: presses keys at random */
 int DemoPlayerProc(WAPSPRITE *spr)
 {
     if (spr->state == 1) {
@@ -1526,7 +1510,7 @@ int DemoPlayerProc(WAPSPRITE *spr)
     return PlayerProc(spr);
 }
 
-/* 2:78F8: the homing shot (power-up 4): steers at its target (f9a), picking a new one now and then */
+/* 2:78F8: the homing shot (power-up 4): steers at its target, picking a new one when it dies */
 int HomingShotProc(WAPSPRITE *spr)
 {
     WAPSPRITE *t;
@@ -1546,7 +1530,7 @@ int HomingShotProc(WAPSPRITE *spr)
             spr->timer2 = 0x34a;
     }
     if (!spr->target || (spr->target->flags & 4) || spr->target->id == -1) {
-        spr->target = WAP_RandomSprite(g_wap, 666);  /* 666: any enemy, at random */
+        spr->target = WAP_RandomSprite(g_wap, 666);
         spr->timer2 = 1;
     }
     if (spr->timer == 0) {                    /* time is up: burst */
@@ -1639,8 +1623,7 @@ int HomingShotProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:7BF0: the player fires, by the power-up in use (g_powerUp): 1 a big shot, 3 three shots, 4 a homing
- * shot, anything else one shot */
+/* 2:7BF0: the player fires: power-up 1 a big shot, 3 three shots, 4 a homing shot, else one shot */
 int PlayerFire(WAPSPRITE *player)
 {
     WAPSPRITE *s;
@@ -1759,7 +1742,7 @@ int PlayerFire(WAPSPRITE *player)
     return 1;
 }
 
-/* 2:8056: a shot that hit: drops away in an arc (table 0D1C) */
+/* 2:8056: a shot that hit: drops away in an arc (g_shotDropSteps) */
 int PlayerShotHitProc(WAPSPRITE *spr)
 {
     int16_t i;
@@ -1785,8 +1768,8 @@ int PlayerShotHitProc(WAPSPRITE *spr)
     return 1;
 }
 
-/* 2:80DE: start the sound: WaveMix with the 23 effects opened (writing a WAVEMIX.INI into the
- * Windows folder if there is none), or sndPlaySound */
+/* 2:80DE: starts the sound: WaveMix with the 23 effects opened (writing WAVEMIX.INI if there is
+ * none), or sndPlaySound */
 void Sound_Init(HINSTANCE inst, HWND hwnd)
 {
     char name[32];
@@ -1853,7 +1836,7 @@ nomix:
     g_waveMix = NULL;
 }
 
-/* 2:82F0: stop the sound and free it all */
+/* 2:82F0: stops the sound and frees it all */
 void Sound_Done(void)
 {
     int16_t i;
@@ -1877,7 +1860,7 @@ void Sound_Done(void)
         WaveMixCloseSession(g_waveMix);
         g_waveMix = NULL;
     } else {
-        if (g_waveMixOn && g_waveMix) {             /* (never: g_waveMix is 0 here) */
+        if (g_waveMixOn && g_waveMix) {             /* never: g_waveMix is NULL here */
             for (i = 0; i < g_extraWaveCount; i++)
                 if (g_extraWaves[i])
                     WaveMixFreeWave(g_waveMix, g_extraWaves[i]);
@@ -1886,13 +1869,13 @@ void Sound_Done(void)
         for (i = 1; i <= 23; i++) {
             if (g_waveRes[i]) {
                 GlobalUnlock(g_waveRes[i]);
-                FreeResource(g_waveRes[i]);    /* (the handle is left set) */
+                FreeResource(g_waveRes[i]);    /* the handle is left set (kept) */
             }
         }
     }
 }
 
-/* 2:8426: free the WAV files played through WaveMix */
+/* 2:8426: frees the WAV files played through WaveMix */
 void Sound_FreeFiles(void)
 {
     int16_t i;
@@ -1905,7 +1888,7 @@ void Sound_FreeFiles(void)
     }
 }
 
-/* 2:8476: play a WAV file (MICRO1.WAV) */
+/* 2:8476: plays a WAV file */
 void Sound_PlayFile(const char *path)
 {
     LPMIXWAVE wave;
@@ -1927,14 +1910,14 @@ void Sound_PlayFile(const char *path)
     }
 }
 
-/* 2:850C: play a WAV file through sndPlaySound */
+/* 2:850C (never called): plays a WAV file through sndPlaySound */
 void Sound_PlayFileSnd(const char *path)
 {
     if (g_waveDevice && g_soundOn)
         sndPlaySound(path, SND_ASYNC);
 }
 
-/* 2:852A: play sound effect n (1 to 23) */
+/* 2:852A: plays sound effect n (1 to 23) */
 void Sound_Play(int16_t n)
 {
     char mixname[32];
@@ -1971,13 +1954,13 @@ void Sound_Play(int16_t n)
     }
     wav = g_waveData[n];
     if (!wav) {
-        FreeResource(g_waveRes[n]);            /* (the handle is left set) */
+        FreeResource(g_waveRes[n]);            /* the handle is left set (kept) */
         return;
     }
     sndPlaySound((LPCSTR)wav, SND_ASYNC | SND_MEMORY);
 }
 
-/* 2:8658: play sound effect n (1 to 23) through sndPlaySound, whatever the settings */
+/* 2:8658: plays sound effect n (1 to 23) through sndPlaySound, whatever the settings */
 void Sound_PlayAlways(int16_t n)
 {
     char resname[32];
@@ -2004,14 +1987,14 @@ void Sound_PlayAlways(int16_t n)
     sndPlaySound((LPCSTR)wav, SND_ASYNC | SND_MEMORY);
 }
 
-/* 2:8700: let WaveMix fill its buffers */
+/* 2:8700: lets WaveMix fill its buffers */
 void Sound_Pump(void)
 {
     if (g_waveMixOn && g_waveMix && g_waveMixActive)
         WaveMixPump();
 }
 
-/* 2:871C: WaveMix on (the game's window active) or off */
+/* 2:871C: turns WaveMix on (window active) or off */
 void Sound_Activate(int16_t active)
 {
     g_waveMixActive = active;
@@ -2019,7 +2002,7 @@ void Sound_Activate(int16_t active)
         WaveMixActivate(g_waveMix, active);
 }
 
-/* 2:8740: stop the sounds playing */
+/* 2:8740 (never called): stops the sounds playing */
 void Sound_Stop(void)
 {
     if (g_waveMixOn && g_waveMix && g_waveMixActive)
@@ -2028,7 +2011,7 @@ void Sound_Stop(void)
         sndPlaySound(NULL, 0);
 }
 
-/* 2:8772: Sound > Mix Effects: change between WaveMix and sndPlaySound, restarting the sound */
+/* 2:8772: Mix Effects: switches between WaveMix and sndPlaySound, restarting the sound */
 void Sound_SetWaveMix(int16_t usewavemix)
 {
     int16_t i;

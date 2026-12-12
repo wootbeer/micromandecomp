@@ -1,5 +1,4 @@
-/* input.h: what the keys and gamepad buttons do: the player's bindings (the Keyboard and Gamepad
- * pages of the Port Settings panel), kept in the port's ini file. */
+/* input.h: the player's key and gamepad bindings (Keyboard and Gamepad pages of Port Settings). */
 #ifndef PORT_INPUT_H
 #define PORT_INPUT_H
 
@@ -15,7 +14,7 @@ enum {
 };
 
 enum { DEV_KEYBOARD, DEV_PAD };
-#define BIND_SLOTS 2            /* two keys (or buttons) for each action */
+#define BIND_SLOTS 2            /* two keys or buttons per action */
 #define BIND_NONE (-1)
 
 /* a gamepad's inputs: SDL_GameControllerButton values, then the two triggers */

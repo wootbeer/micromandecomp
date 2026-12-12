@@ -8,7 +8,9 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,17 +24,13 @@ import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** Finding the player's game files and copying them into the app: the Descore asset picker's
- *  importer (from Descent-GX), plus zips. A source is a picked folder (Storage Access Framework
- *  tree), picked or shared files, or a typed path on devices with no folder picker. Every
- *  wanted file is found by name in any case, in the folder and the folders under it and in zips
- *  (and zips inside zips), and copied through a .part file so a failed copy leaves nothing
- *  half-written. Runs on a background thread. */
+/** Finds the player's game files in a picked folder, picked or shared files, or a typed path,
+ *  including inside zips, and copies them into the app. Based on Descent-GX's Descore importer.
+ *  Runs on a background thread. */
 final class Importer {
     private Importer() {}
 
-    /** A file or folder: a SAF document (tree + document id), a single picked document, or a
-     *  plain File. */
+    /** A file or folder: a document in a picked tree, a single picked document, or a plain File. */
     static final class Source {
         final String name;
         final boolean isDir;
@@ -60,7 +58,7 @@ final class Importer {
             return new Source(f.getName(), f.isDirectory(), f.isDirectory() ? -1 : f.length(), null, null, null, f);
         }
 
-        /** a document from ACTION_OPEN_DOCUMENT or a share */
+        /** A document from ACTION_OPEN_DOCUMENT or a share. */
         static Source fromDocument(Context c, Uri u) {
             String name = "";
             long size = -1;
@@ -80,7 +78,7 @@ final class Importer {
                     }
                 }
             } catch (RuntimeException e) {
-                /* a provider that won't say: the name is found from the zip signature instead */
+                /* no name: copy() still checks it for a zip signature */
             }
             if (name.isEmpty() && u.getLastPathSegment() != null)
                 name = u.getLastPathSegment();
@@ -103,10 +101,8 @@ final class Importer {
         String keep(String name);
     }
 
-    /** True if ACTION_OPEN_DOCUMENT_TREE opens a real folder picker. Android TV / Google TV
-     *  builds often have none, only a "framework package stubs" app that claims the intent and
-     *  says "You don't have an app for that", so no exception comes. No handler, or only a stub,
-     *  counts as no picker. */
+    /** Android TV often has no folder picker, only a "framework package stubs" app that claims
+     *  the intent and shows an error, so a stub counts as no picker. */
     static boolean hasFolderPicker(Context c) {
         return hasHandler(c, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE));
     }
@@ -125,11 +121,11 @@ final class Importer {
                 return false;
             String pkg = ri.activityInfo.packageName;
             if (pkg != null && pkg.toLowerCase(Locale.ROOT).contains("stub")) {
-                android.util.Log.i("MicroMan", "picker intent goes to stub " + pkg + "; offering a typed path");
+                Log.i("MicroMan", "picker intent goes to stub " + pkg);
                 return false;
             }
         } catch (RuntimeException e) {
-            /* can't tell: the launch itself (and its ActivityNotFoundException) decides */
+            /* can't tell: let the launch itself fail */
         }
         return true;
     }
@@ -145,8 +141,7 @@ final class Importer {
         }
         if (dir.treeUri == null)
             return out;
-        /* some providers (USB drives and SD cards on TVs and older phones) throw instead of
-           returning nothing: a folder they won't list is an empty one, not a crash */
+        /* some providers (USB drives, SD cards) throw instead of returning nothing */
         Cursor cur;
         try {
             Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(dir.treeUri, dir.docId);
@@ -156,7 +151,7 @@ final class Importer {
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
                 DocumentsContract.Document.COLUMN_SIZE}, null, null, null);
         } catch (RuntimeException e) {
-            android.util.Log.w("MicroMan", "can't list " + dir.name, e);
+            Log.w("MicroMan", "can't list " + dir.name, e);
             return out;
         }
         if (cur == null)
@@ -182,18 +177,18 @@ final class Importer {
         return name.toLowerCase(Locale.ROOT).endsWith(".zip");
     }
 
-    /** One import: the files found, then copied. */
+    /** The files found for one import. */
     static final class Job {
         final List<Source> files = new ArrayList<>();
         final List<String> keepAs = new ArrayList<>();
         final List<Source> zips = new ArrayList<>();
-        /** sources of unknown kind (picked or shared documents): a zip by its first bytes */
+        /** picked or shared documents with an unknown name: checked for a zip signature */
         final List<Source> maybeZips = new ArrayList<>();
 
         void add(Source s, Wanted w) {
             String k = w.keep(s.name);
             if (k != null) {
-                /* the first one found wins (the folder's own over a copy further down) */
+                /* the first one found wins, so the top folder beats subfolders */
                 if (!keepAs.contains(k)) {
                     files.add(s);
                     keepAs.add(k);
@@ -205,7 +200,6 @@ final class Importer {
             }
         }
 
-        /** the folder and the folders under it */
         void addTree(Context c, Source dir, Wanted w, int depth) {
             if (depth > 6 || files.size() + zips.size() > 2000)
                 return;
@@ -222,8 +216,8 @@ final class Importer {
         }
     }
 
-    /** Copies the job's files into dir and unpacks the wanted files from its zips. Files already
-     *  there with the same size are skipped. Returns null, or a message for the player. */
+    /** Copies the job's files into dir, skipping ones already there with the same size.
+     *  Returns null, or an error message for the player. */
     static String copy(Context c, File dir, Job job, Wanted w, Progress p) {
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
@@ -261,18 +255,17 @@ final class Importer {
                 n++;
                 what = s.name;
                 String label = "Unpacking " + s.name + " (" + n + " of " + all + ")";
-                Counting in = new Counting(new java.io.BufferedInputStream(open(c, s)), done, total, label, p);
+                Counting in = new Counting(new BufferedInputStream(open(c, s)), done, total, label, p);
                 try {
                     if (job.maybeZips.contains(s) && !looksLikeZip(in))
                         continue;
-                    unzip(in, dir, w, 0, label, p);
+                    unzip(in, dir, w, 0);
                 } finally {
                     closeQuietly(in);
                 }
             }
         } catch (IOException | RuntimeException e) {
-            /* (RuntimeException: a provider's SecurityException or IllegalArgumentException, as some
-               USB drives and SD cards give: a message, not a crash) */
+            /* some providers throw SecurityException or IllegalArgumentException */
             String m = e.getMessage() != null ? e.getMessage() : e.toString();
             return "Couldn't copy " + what + ": " + m + (m.contains("ENOSPC") ? " (the device's storage is full)" : "");
         }
@@ -296,8 +289,8 @@ final class Importer {
         return got == 4 && sig[0] == 'P' && sig[1] == 'K' && sig[2] == 3 && sig[3] == 4;
     }
 
-    /** the wanted files anywhere in a zip, and in zips inside it */
-    private static void unzip(InputStream in, File dir, Wanted w, int depth, String label, Progress p) throws IOException {
+    /** Extracts the wanted files from a zip, and from zips inside it. */
+    private static void unzip(InputStream in, File dir, Wanted w, int depth) throws IOException {
         ZipInputStream z = new ZipInputStream(in);
         ZipEntry e;
         while ((e = z.getNextEntry()) != null) {
@@ -307,7 +300,7 @@ final class Importer {
             if (keep != null)
                 save(z, dir, keep, null, null, 0, null);
             else if (depth < 2 && isZipName(e.getName()))
-                unzip(new NoClose(z), dir, w, depth + 1, label, p);
+                unzip(new NoClose(z), dir, w, depth + 1);
         }
     }
 
@@ -331,13 +324,13 @@ final class Importer {
                     }
                 }
             }
+            out.close();
         } catch (IOException e) {
             closeQuietly(out);
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
             throw e;
         }
-        out.close();
         File dst = new File(dir, name);
         //noinspection ResultOfMethodCallIgnored
         dst.delete();
@@ -345,7 +338,7 @@ final class Importer {
             throw new IOException("can't save " + name);
     }
 
-    /** a zip's stream that counts what is read, for the progress bar */
+    /** Counts the bytes read, for the progress bar. */
     private static final class Counting extends FilterInputStream {
         final long[] done;
         final long total;
@@ -402,7 +395,7 @@ final class Importer {
         }
     }
 
-    /** a zip entry's stream that the inner ZipInputStream must not close */
+    /** Stops a nested ZipInputStream from closing the outer one. */
     private static final class NoClose extends FilterInputStream {
         NoClose(InputStream in) { super(in); }
         @Override public void close() {}

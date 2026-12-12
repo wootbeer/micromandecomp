@@ -1,12 +1,6 @@
-/* H_wndproc.c: MicroMan's main window procedure and its dialog procedures (2:3698 to 2:5644).
- *
- * MainWndProc drives everything: WM_CREATE starts WAP and loads the game, WM_TIMER is the game's
- * clock (the title pages, the ending, and one frame of play per tick), WM_COMMAND is the menu and
- * the accelerators, WM_CLOSE writes the settings.
- */
-#include <stdio.h>
-#include <string.h>
-
+/* H_wndproc.c: 2:3698 to 2:5644 of MICRO1.EXE: the main window procedure and the dialogs.
+ * WM_CREATE starts WAP and loads the game, WM_TIMER runs the title, the demo or one frame of play,
+ * WM_COMMAND is the menu, WM_CLOSE writes the settings. */
 #include "game.h"
 
 #define SC_MINIMIZE 0xF020
@@ -26,8 +20,8 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         g_mainWnd = hwnd;
-        Sound_Init(g_instance, hwnd);           /* sound effects */
-        Music_Init(g_instance, hwnd);           /* music */
+        Sound_Init(g_instance, hwnd);
+        Music_Init(g_instance, hwnd);
         if (g_newNumRuns <= 0) {                   /* the first run of this version */
             g_suspended = 1;
             proc = MakeProcInstance((FARPROC)DlgAbout, g_instance);
@@ -72,7 +66,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             MessageBox(NULL, "WAP_InitSprites() failed...", "MicroMan", MB_ICONASTERISK);
         if (!WAP_InitPal(g_wap, 0))
             MessageBox(NULL, "WAP_InitPal() failed...", "MicroMan", MB_ICONASTERISK);
-        WAP_LoadPal(g_wap, "micro1.img");   /* the palette */
+        WAP_LoadPal(g_wap, "micro1.img");
         if (!WAP_LoadPage(g_wap, "micro1.pg1", 2))
             MessageBox(NULL, "WAP_LoadPage() failed...", "MicroMan", MB_ICONASTERISK);
         if (g_numColours == 256 && g_paletteDevice != 0)
@@ -81,7 +75,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             MessageBox(NULL, "WAP_LoadPage() failed...", "MicroMan", MB_ICONASTERISK);
         if (!WAP_LoadImage(g_wap, "micro1.img"))
             MessageBox(NULL, "WAP_LoadImage() failed...", "MicroMan", MB_ICONASTERISK);
-        if (g_numColours == 256 && g_paletteDevice != 0 && g_remapPal != 0) {    /* RemapPal */
+        if (g_numColours == 256 && g_paletteDevice != 0 && g_remapPal != 0) {
             WAP_IdentityPal(g_wap);
             WAP_RemapImages(g_wap);
             WAP_RemapPages(g_wap);
@@ -97,7 +91,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             MessageBox(NULL, "WAP_LoadRooms() failed...", "MicroMan", MB_ICONASTERISK);
         g_wap->room = 0;
 
-        /* the behaviour of each kind of sprite the rooms can place */
+        /* the behaviour of each type of room object */
         WAP_SetObjectProc(g_wap, WalkerProc, 1);
         WAP_SetObjectProc(g_wap, MirrorXYProc, 2);
         WAP_SetObjectProc(g_wap, PlatformProc, 3);
@@ -207,10 +201,10 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     case WM_PAINT:
         g_busy = 1;
-        g_wndDC = BeginPaint(hwnd, &ps);     /* the paint DC is kept, after EndPaint: as the original */
+        g_wndDC = BeginPaint(hwnd, &ps);     /* kept after EndPaint, as the original */
         EndPaint(hwnd, &ps);
         if (g_wap == NULL || g_quitting)
-            break;                          /* leaves g_busy set, as the original */
+            break;                          /* original bug: leaves g_busy set */
         WAP_RealizePal(g_wap);
         if (g_titleShowing) {                        /* the title */
             WAP_WipePage(g_wap, g_titlePage, g_fancyWipes ? 99 : 0);
@@ -318,7 +312,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 break;
             }
             g_paused = 0;
-            g_player->proc = PlayerDieProc;       /* the player's next behaviour: game over */
+            g_player->proc = PlayerDieProc;
             SendMessage(hwnd, WM_COMMAND, IDM_GAMESTOPPED, 0);
             break;
 
@@ -637,7 +631,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (!g_inGame)
                 break;
             g_suspended = 1;
-            slot = Save_AskSaveSlot(hwnd, g_instance);            /* pick a slot */
+            slot = Save_AskSaveSlot(hwnd, g_instance);
             if (slot > 0 && Save_StoreSlot(slot))
                 Save_WriteFile("micro1.gsf");
             g_suspended = 0;
@@ -645,7 +639,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         case IDM_RESTORE:
             g_suspended = 1;
-            slot = Save_AskRestoreSlot(hwnd, g_instance);            /* pick a slot */
+            slot = Save_AskRestoreSlot(hwnd, g_instance);
             if (slot > 0) {
                 if (g_noGame) {                /* from the title: start a game first */
                     WAP_DelSprites(g_wap, 99);
@@ -712,7 +706,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return DefWindowProc(hwnd, msg, wParam, lParam);
 
     case WM_TIMER:
-        Sound_Pump();                       /* WaveMixPump */
+        Sound_Pump();
         if (g_wap == NULL || g_suspended || g_menuOpen || g_inactive || g_busy || g_paused)
             break;
 
@@ -857,7 +851,7 @@ LRESULT MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             else if (g_demoRunning)
                 g_demoCountdown = 10;
             else if (g_inGame)
-                Music_Replay();               /* play it again */
+                Music_Replay();
         }
         break;
 

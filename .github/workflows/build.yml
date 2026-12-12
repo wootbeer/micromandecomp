@@ -1,7 +1,5 @@
-# Builds the port on every push and pull request, and keeps the programs as downloads.
-# The game files are not here: the builds are checked, not played.
-# A version tag (v0.2.0, matching VERSION) also publishes a release with the three downloads, the
-# APK signed with the release key from the repository's secrets (see docs/RELEASING.md).
+# Builds and tests every push and pull request. A version tag (v0.2.0, matching VERSION) also
+# publishes a release with a signed APK (see docs/RELEASING.md).
 name: build
 
 on:
@@ -11,9 +9,8 @@ on:
 
 jobs:
   linux:
-    # Built inside the Steam Runtime (sniper: glibc 2.31, what the Steam Deck and Steam on any distro
-    # run games in), with SDL2 built in, so the program needs only the C library and runs on any
-    # desktop Linux from 2020 on as well as the Deck.
+    # Built in the Steam Runtime (sniper, glibc 2.31) so it runs on the Steam Deck and any
+    # desktop Linux from 2020 on.
     runs-on: ubuntu-latest
     container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
     steps:

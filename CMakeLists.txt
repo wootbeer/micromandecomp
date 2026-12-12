@@ -1,15 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(MicroMan C CXX)
 
-# MicroMan -- the decompiled game, built for today's systems.
-#
 #   cmake -S . -B build
 #   cmake --build build --config Release
 #
-# SDL2 is used from the system if CMake can find it (vcpkg, a distro package, or -DSDL2_DIR=...).
-# Otherwise it is downloaded and built statically, so a plain Windows + Visual Studio setup needs
-# nothing extra. The game files are NOT part of the build: players use their own copy of MicroMan
-# (put it in a gamefiles folder next to the program, or give its folder on the command line).
+# Uses the system's SDL2 if found, otherwise downloads and builds it.
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -18,16 +13,15 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(MICROMAN_FETCH_SDL2 "Download and build SDL2 if it isn't found" ON)
-# For a program to hand out: SDL2 built in, whatever the system has (the CI builds do this), so it
-# needs nothing installed. The Linux build then only needs the C library; SDL loads X11, Wayland,
-# PulseAudio, PipeWire and ALSA itself if they are there.
+# For release builds: SDL2 linked in so nothing needs installing. SDL loads X11, Wayland and the
+# audio libraries itself at run time.
 option(MICROMAN_BUNDLE_SDL2 "Always build SDL2 into the program" OFF)
 option(MICROMAN_TESTS "Build the tests (ctest)" OFF)
 
-# Visual Studio: the C run-time linked in, so no Visual C++ Redistributable is needed
+# Visual Studio: static C run-time, so no Visual C++ Redistributable is needed
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# Android: 16 KB memory pages (Android 15 devices can use them; Google Play asks for it)
+# Android 15 devices can use 16 KB pages, and Google Play requires support for them
 if(ANDROID)
 	set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
 endif()
@@ -84,8 +78,7 @@ set(SYS_SOURCES
 	src/sys/ui.c
 	src/sys/platform.c)
 
-# the music: an OPL3 FM chip (ymfm), a MIDI player for it (ymfmidi) and the DMXOPL instrument bank,
-# all built in (C++; see licenses/)
+# OPL3 music: ymfm, ymfmidi and the DMXOPL bank (see licenses/)
 add_library(oplmusic STATIC
 	src/sys/opl_music.cpp
 	src/sys/vendor/ymfm/ymfm_opl.cpp
@@ -116,7 +109,6 @@ else()
 	add_executable(microman WIN32 ${WAP_SOURCES} ${GAME_SOURCES} ${SYS_SOURCES})
 endif()
 target_include_directories(microman PRIVATE src/sys src/wap src/game)
-# the port's version, from VERSION (as the Android app's and the release's)
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION PORT_VERSION LIMIT_COUNT 1)
 target_compile_definitions(microman PRIVATE PORT_VERSION="${PORT_VERSION}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
@@ -142,36 +134,29 @@ elseif(UNIX AND NOT APPLE AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
 	target_link_options(microman PRIVATE -static-libgcc -static-libstdc++)
 endif()
 
-if(TARGET SDL2::SDL2main)
-	target_link_libraries(microman PRIVATE SDL2::SDL2main)
-endif()
-if(TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)
-	target_link_libraries(microman PRIVATE SDL2::SDL2-static)
-else()
-	target_link_libraries(microman PRIVATE SDL2::SDL2)
-	if(WIN32)
-		add_custom_command(TARGET microman POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different
-				$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:microman>)
+# links SDL2, and on Windows copies a shared SDL2.dll next to the program
+function(link_sdl2 target)
+	if(TARGET SDL2::SDL2main)
+		target_link_libraries(${target} PRIVATE SDL2::SDL2main)
 	endif()
-endif()
+	if(TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)
+		target_link_libraries(${target} PRIVATE SDL2::SDL2-static)
+	else()
+		target_link_libraries(${target} PRIVATE SDL2::SDL2)
+		if(WIN32)
+			add_custom_command(TARGET ${target} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:${target}>)
+		endif()
+	endif()
+endfunction()
+
+link_sdl2(microman)
 
 if(MICROMAN_TESTS)
 	enable_testing()
 	add_executable(hostfs_test tests/hostfs_test.c src/sys/hostfs.c)
 	target_include_directories(hostfs_test PRIVATE src/sys)
-	if(TARGET SDL2::SDL2main)
-		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2main)
-	endif()
-	if(TARGET SDL2::SDL2-static AND NOT TARGET SDL2::SDL2)
-		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2-static)
-	else()
-		target_link_libraries(hostfs_test PRIVATE SDL2::SDL2)
-		if(WIN32)
-			add_custom_command(TARGET hostfs_test POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					$<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:hostfs_test>)
-		endif()
-	endif()
+	link_sdl2(hostfs_test)
 	add_test(NAME hostfs COMMAND hostfs_test)
 endif()

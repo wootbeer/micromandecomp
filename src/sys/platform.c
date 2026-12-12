@@ -1,6 +1,5 @@
-/* platform.c: the program around the game: finding the game files, the SDL window and what is shown
- * in it, keyboard, mouse and gamepads, the port's settings and the log. main() is here; it starts
- * the game's own WinMain. */
+/* platform.c: main(), finding the game files, the SDL window, keyboard, mouse, touch and gamepads,
+ * the port's settings and the log. main() calls the game's own WinMain. */
 #include "w16_int.h"
 #include "sound.h"
 #include "ui.h"
@@ -13,8 +12,6 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define PATH_SEP HOST_SEP
 
 #ifndef PORT_VERSION                /* set from VERSION by CMakeLists.txt */
 #define PORT_VERSION "unknown"
@@ -36,10 +33,10 @@ static struct {
     int fullscreen;
     int scale;                  /* 0 keep aspect, 1 whole multiples, 2 stretch */
     int smooth;
-    int effect;                 /* screen effect: FX_NONE ... */
+    int effect;                 /* FX_NONE ... */
     int widescreen;
     int border;                 /* show the game's white window around the play area */
-    int ff_speed;               /* fast-forward: times the normal speed */
+    int ff_speed;               /* fast-forward multiplier */
     int rewind;                 /* keep the last seconds for rewinding */
     int cheats;                 /* the original's cheat keys 1 to 6 */
     SoundSettings sound;
@@ -58,17 +55,18 @@ void plat_log(const char *fmt, ...)
         fputc('\n', log_file);
         fflush(log_file);
     } else {
-        vfprintf(stderr, fmt, ap);          /* no log file: it goes to the error output */
+        vfprintf(stderr, fmt, ap);
         fputc('\n', stderr);
         fflush(stderr);
     }
     va_end(ap);
 #ifndef NDEBUG
-    if (log_file)
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    va_end(ap);
+    if (log_file) {             /* debug builds also show the log on stderr */
+        va_start(ap, fmt);
+        vfprintf(stderr, fmt, ap);
+        fputc('\n', stderr);
+        va_end(ap);
+    }
 #endif
 }
 
@@ -168,7 +166,7 @@ static void apply_display(void);
 static void apply_game_settings(void);
 static void apply_speed(void);
 
-/* the rows: a setting, an action's keys or gamepad buttons, or a reset */
+/* the panel's rows: settings, then one row per action for keys and for gamepad, each with a reset */
 enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_EFFECT, SET_WIDESCREEN, SET_BORDER,
        SET_VOLUME, SET_MUSIC_VOL, SET_EFFECTS_VOL, SET_MUSIC,
        SET_FF, SET_REWIND, SET_CHEATS,
@@ -178,7 +176,17 @@ enum { SET_DISPLAY, SET_PICTURE, SET_FILTER, SET_EFFECT, SET_WIDESCREEN, SET_BOR
 
 enum { PAGE_DISPLAY, PAGE_SOUND, PAGE_GAME, PAGE_KEYBOARD, PAGE_GAMEPAD, PAGE_COUNT };
 
-static int row_page(int i)
+int plat_page_count(void) { return PAGE_COUNT; }
+
+const char *plat_page_name(int p)
+{
+    static const char *names[PAGE_COUNT] = {"Display", "Sound", "Game", "Keyboard", "Gamepad"};
+    return p >= 0 && p < PAGE_COUNT ? names[p] : "";
+}
+
+int plat_setting_count(void) { return SET_COUNT; }
+
+int plat_setting_page(int i)
 {
     if (i <= SET_BORDER)
         return PAGE_DISPLAY;
@@ -190,17 +198,6 @@ static int row_page(int i)
         return PAGE_KEYBOARD;
     return PAGE_GAMEPAD;
 }
-
-int plat_page_count(void) { return PAGE_COUNT; }
-
-const char *plat_page_name(int p)
-{
-    static const char *names[PAGE_COUNT] = {"Display", "Sound", "Game", "Keyboard", "Gamepad"};
-    return p >= 0 && p < PAGE_COUNT ? names[p] : "";
-}
-
-int plat_setting_count(void) { return SET_COUNT; }
-int plat_setting_page(int i) { return row_page(i); }
 
 /* the action and device of a binding row, or -1 */
 static int row_binding(int i, int *dev)
@@ -230,7 +227,7 @@ const char *plat_setting_name(int i)
     return i >= 0 && i <= SET_CHEATS ? names[i] : "";
 }
 
-/* the binding being set: the next key or button goes there */
+/* the binding slot waiting for the next key or button */
 static struct {
     int row, slot;
     uint32_t since;
@@ -310,17 +307,11 @@ int plat_setting_editable(int i)
     return i >= 0 && i < SET_COUNT && i != SET_MUSIC;
 }
 
-static int step_volume(int v, int dir)
-{
-    v += dir * 10;
-    return v < 0 ? 0 : v > 100 ? 100 : v;
-}
-
 void plat_setting_change(int i, int dir)
 {
     int dev;
     if (row_binding(i, &dev) >= 0)
-        return;                 /* a binding: plat_setting_bind */
+        return;                 /* binding rows use plat_setting_bind */
     switch (i) {
     case SET_DISPLAY:
         cfg.fullscreen = !cfg.fullscreen;
@@ -331,9 +322,9 @@ void plat_setting_change(int i, int dir)
     case SET_EFFECT: cfg.effect = (cfg.effect + FX_COUNT + dir) % FX_COUNT; break;
     case SET_WIDESCREEN: cfg.widescreen = !cfg.widescreen; break;
     case SET_BORDER: cfg.border = !cfg.border; break;
-    case SET_VOLUME: cfg.sound.master = step_volume(cfg.sound.master, dir); break;
-    case SET_MUSIC_VOL: cfg.sound.music = step_volume(cfg.sound.music, dir); break;
-    case SET_EFFECTS_VOL: cfg.sound.effects = step_volume(cfg.sound.effects, dir); break;
+    case SET_VOLUME: cfg.sound.master = clampi(cfg.sound.master + dir * 10, 0, 100); break;
+    case SET_MUSIC_VOL: cfg.sound.music = clampi(cfg.sound.music + dir * 10, 0, 100); break;
+    case SET_EFFECTS_VOL: cfg.sound.effects = clampi(cfg.sound.effects + dir * 10, 0, 100); break;
     case SET_FF: cfg.ff_speed = clampi(cfg.ff_speed + dir, 2, 8); break;
     case SET_REWIND: cfg.rewind = !cfg.rewind; break;
     case SET_CHEATS: cfg.cheats = !cfg.cheats; break;
@@ -351,9 +342,8 @@ void plat_settings_save(void)
     save_settings();
 }
 
-/* the settings the game and the states use */
 extern int16_t g_cheatMode;
-extern RECT g_viewRect;             /* the game's view in its window (the play area) */
+extern RECT g_viewRect;             /* the play area in the game's window */
 
 static void apply_game_settings(void)
 {
@@ -362,7 +352,7 @@ static void apply_game_settings(void)
     apply_speed();
 }
 
-/* SteamOS's game mode, or Steam on a Steam Deck */
+/* SteamOS game mode, or Steam on a Steam Deck */
 static int steam_deck(void)
 {
     const char *d = hostfs_getenv("SteamDeck");
@@ -373,6 +363,13 @@ static int steam_deck(void)
 }
 
 /* --- finding the game ------------------------------------------------------------------------- */
+
+static void strip_trailing_sep(char *s)
+{
+    size_t l = strlen(s);
+    while (l > 1 && (s[l - 1] == '/' || s[l - 1] == '\\'))
+        s[--l] = 0;
+}
 
 /* MICRO1.EXE in dir, in any letter case */
 static int has_game(const char *dir)
@@ -406,19 +403,15 @@ static int find_game(const char *arg, char *out, size_t size)
 #endif
     if (base) {
         snprintf(cand[n++], sizeof cand[0], "%s", base);
-        size_t bl = strlen(base);
-        if (bl > 1 && (base[bl - 1] == '/' || base[bl - 1] == '\\'))
-            base[bl - 1] = 0;
+        strip_trailing_sep(base);
         gamefiles_in(base, cand[n++], sizeof cand[0]);
         char up[1100];
-        snprintf(up, sizeof up, "%s%c..", base, PATH_SEP);
+        snprintf(up, sizeof up, "%s%c..", base, HOST_SEP);
         gamefiles_in(up, cand[n++], sizeof cand[0]);
         SDL_free(base);
     }
     for (int i = 0; i < n; i++) {
-        size_t l = strlen(cand[i]);
-        while (l > 1 && (cand[i][l - 1] == '/' || cand[i][l - 1] == '\\'))
-            cand[i][--l] = 0;
+        strip_trailing_sep(cand[i]);
         if (has_game(cand[i])) {
             snprintf(out, size, "%s", cand[i]);
             return 1;
@@ -519,9 +512,7 @@ static void key_event(int vk, int down, int repeat);
 
 /* --- screen effects and the sides of a wide screen -------------------------------------------- */
 
-/* A pattern over the picture, multiplied in (SDL_BLENDMODE_MOD): for each of the game's pixels a
- * few of the pattern's, stretched with it. Scanlines darken the lower half of each row; CRT adds a
- * red, green and blue stripe for each pixel and a dark edge; LCD a thin grid between the pixels. */
+/* A pattern multiplied over the picture (SDL_BLENDMODE_MOD), a few texels per game pixel. */
 static SDL_Texture *fx_tex;
 static int fx_kind, fx_w, fx_h;
 
@@ -577,8 +568,8 @@ static void draw_effect(const SDL_Rect *r, int cw, int ch)
         SDL_RenderCopy(renderer, fx_tex, NULL, r);
 }
 
-/* The sides of a screen wider than the picture: the picture itself, blurred (drawn into a small
- * texture, then stretched) and darkened, instead of black. */
+/* Fills the sides of a wide screen with the picture blurred (drawn small, then stretched) and
+ * darkened. */
 static SDL_Texture *blur_tex;
 
 static void draw_sides(const SDL_Rect *src, const SDL_Rect *r)
@@ -607,7 +598,7 @@ static void draw_sides(const SDL_Rect *src, const SDL_Rect *r)
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
 }
 
-/* what the window shows, as drawn (for test scripts: the next frame, before it is presented) */
+/* a screenshot file for test scripts, taken from the next frame before it is presented */
 static char pending_shot[512];
 
 static void write_shot(const char *file)
@@ -641,6 +632,8 @@ void plat_present(void)
         tex_h = ch;
         free(pixels);
         pixels = malloc(sizeof(uint32_t) * cw * ch);
+        if (!game_tex || !pixels)
+            plat_fatal("cannot make the game picture: %s", SDL_GetError());
     }
     SDL_SetTextureScaleMode(game_tex, cfg.smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
     const uint8_t *scr = w16_screen();
@@ -653,7 +646,7 @@ void plat_present(void)
     SDL_UpdateTexture(game_tex, NULL, pixels, cw * 4);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    /* the play area only (the game's view, 512x320), unless the white window around it is wanted */
+    /* only the play area (512x320), unless the border setting is on */
     SDL_Rect src = {0, 0, cw, ch}, r;
     if (!cfg.border && g_viewRect.right > g_viewRect.left && g_viewRect.left >= 0 &&
         g_viewRect.top >= 0 && g_viewRect.right < cw && g_viewRect.bottom < ch)
@@ -681,16 +674,15 @@ void plat_present(void)
 
 /* --- touch controls --------------------------------------------------------------------------- */
 
-/* On a touch screen: a d-pad at the bottom left, jump and fire at the bottom right, the menu at the
- * top right, drawn over the edges of the screen once it has been touched (and hidden again by a key
- * or a gamepad). In menus and dialogs a finger is the mouse. */
+/* A d-pad, jump, fire and menu button, shown after the first touch and hidden again by a key or
+ * gamepad. In menus and dialogs a finger acts as the mouse. */
 enum { TC_NONE, TC_DPAD, TC_JUMP, TC_FIRE, TC_MENU, TC_UI };
 
 static int touch_shown;
 static struct {
     SDL_FingerID id;
     int used, ctl;
-    int keys[2];                /* the d-pad's keys held by this finger */
+    int keys[2];                /* d-pad keys held by this finger */
 } fingers[10];
 
 typedef struct { float x, y, r; } Circle;
@@ -871,7 +863,7 @@ static void touch_event(const SDL_TouchFingerEvent *e)
         fingers[slot].used = 0;
 }
 
-/* the on-screen keyboard, only while a dialog's edit box has the focus */
+/* the on-screen keyboard, shown only while a dialog's edit box has the focus */
 void plat_text_input(int on)
 {
     static int now = -1;
@@ -885,12 +877,16 @@ void plat_text_input(int on)
 }
 
 /* --- test scripts ----------------------------------------------------------------------------
- * MICROMAN_SCRIPT names a file of lines "ms action": at ms milliseconds after the start, do the
- * action: "shot FILE.bmp" (the window's picture), "key VK" / "keydown VK" / "keyup VK" (a number or
- * a letter), "cmd ID" (a menu command), "finger down|move|up ID X Y" (a touch, X and Y
- * from 0 to 1), "press NAME" / "release NAME" (a key by SDL's name, as the keyboard sends it),
- * "pad ..." (a virtual gamepad, below), "size W H" (the window's), "background" (as a phone
- * putting the app in the background), "quit". For checking the port against the original. */
+ * MICROMAN_SCRIPT names a file of "ms action" lines, run that many ms after start:
+ *   shot FILE.bmp             save a screenshot
+ *   key|keydown|keyup VK      a key by number or letter, sent straight to the game
+ *   press|release NAME        a key by SDL name, through the normal keyboard path
+ *   cmd ID                    a WM_COMMAND to the main window
+ *   finger down|move|up ID X Y  a touch, X and Y from 0 to 1
+ *   pad ...                   a virtual gamepad (see script_pad)
+ *   size W H                  resize the window
+ *   background                as if the app went to the background
+ *   quit */
 
 typedef struct {
     uint32_t at;
@@ -912,7 +908,10 @@ static void script_load(void)
         ScriptStep st = {0};
         if (sscanf(line, "%u %15s %255[^\n]", &st.at, st.action, st.arg) < 2)
             continue;
-        script = realloc(script, sizeof *script * (script_len + 1));
+        ScriptStep *grown = realloc(script, sizeof *script * (script_len + 1));
+        if (!grown)
+            break;
+        script = grown;
         script[script_len++] = st;
     }
     fclose(f);
@@ -925,8 +924,6 @@ static void save_shot(const char *file)
     plat_present();
 }
 
-static void key_event(int vk, int down, int repeat);
-
 static int vk_from(const char *a)
 {
     if (a[0] && !a[1])
@@ -934,8 +931,8 @@ static int vk_from(const char *a)
     return (int)strtol(a, NULL, 0);
 }
 
-/* "pad gamepad|joystick" plugs in a virtual one (SDL's), "pad button N 0|1", "pad axis N VALUE",
- * "pad hat VALUE" work it, "pad unplug" takes it away */
+/* "pad gamepad|joystick" attaches an SDL virtual device; then "pad button N 0|1",
+ * "pad axis N VALUE", "pad hat VALUE"; "pad unplug" detaches it */
 static SDL_Joystick *script_joy;
 
 static void script_pad(const char *arg)
@@ -974,6 +971,12 @@ static void script_pad(const char *arg)
 static void script_run(void)
 {
     uint32_t now = SDL_GetTicks() - script_start;
+    static int pending_cmd;     /* a menu command waits for the game to start and its dialogs to
+                                 * close, as a player's does */
+    if (pending_cmd && w16_game_ready() && !ui_modal()) {
+        w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)pending_cmd, 0);
+        pending_cmd = 0;
+    }
     while (script_pos < script_len && script[script_pos].at <= now) {
         ScriptStep *st = &script[script_pos++];
         if (!strcmp(st->action, "shot"))
@@ -984,10 +987,13 @@ static void script_run(void)
             key_event(vk_from(st->arg), 1, 0);
         else if (!strcmp(st->action, "keyup"))
             key_event(vk_from(st->arg), 0, 0);
-        else if (!strcmp(st->action, "cmd") && w16_main_window())
-            w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)atoi(st->arg), 0);
+        else if (!strcmp(st->action, "cmd")) {
+            if (w16_game_ready() && !ui_modal())
+                w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)atoi(st->arg), 0);
+            else
+                pending_cmd = atoi(st->arg);
+        }
         else if (!strcmp(st->action, "finger")) {
-            /* "finger down|move|up ID X Y", X and Y from 0 to 1 across the window */
             char what[8] = "";
             int id = 0;
             float fx = 0, fy = 0;
@@ -1014,7 +1020,6 @@ static void script_run(void)
             }
         }
         else if (!strcmp(st->action, "press") || !strcmp(st->action, "release")) {
-            /* a key as the keyboard sends it (SDL's name: "Space", "F5", "Left"), bindings and all */
             SDL_Event k;
             SDL_zero(k);
             k.type = st->action[0] == 'p' ? SDL_KEYDOWN : SDL_KEYUP;
@@ -1075,7 +1080,7 @@ static void key_event(int vk, int down, int repeat)
     if (!vk)
         return;
     if (ui_active()) {
-        w16_key(vk, down);      /* keeps the shift and control state; the game does not see it */
+        w16_key(vk, down);      /* tracks Shift and Ctrl; the game does not see it */
         ui_key(vk, down);
         return;
     }
@@ -1089,19 +1094,19 @@ static void key_event(int vk, int down, int repeat)
         return;
     }
     if (repeat && down) {
-        /* auto-repeat: the game gets WM_KEYDOWN again, the key stays down */
+        /* auto-repeat: another WM_KEYDOWN */
         w16_key(vk, 1);
         return;
     }
     w16_key(vk, down);
 }
 
-/* --- actions: what a bound key or button does while playing --------------------------------- */
+/* --- actions: what a bound key or button does while playing ---------------------------------- */
 
 static int ff_holds, rewind_holds;
-static uint8_t vk_count[256];   /* how many keys and buttons hold each key down (d-pad and stick) */
+static uint8_t vk_count[256];   /* how many inputs hold each key down (e.g. d-pad and stick) */
 
-/* a key the game reads, held by any number of keys and buttons at once */
+/* presses or releases a game key; it stays down while any input holds it */
 static void hold_vk(int vk, int down)
 {
     if (vk <= 0 || vk >= 256)
@@ -1114,7 +1119,7 @@ static void hold_vk(int vk, int down)
     }
 }
 
-/* the menu (the Menu action, Back, Guide): opens it in the game, leaves it in a menu */
+/* the Menu action and Guide: open the menu, or back out of one that is open */
 static void open_or_leave_menu(void)
 {
     if (!ui_active())
@@ -1163,39 +1168,33 @@ static void action(int act, int down)
     }
 }
 
-/* what a key or button pressed: a key (1 to 255) or an action (HELD_ACT + action) */
+/* what an input holds: a game key (1 to 255) or HELD_ACT + an action */
 #define HELD_ACT 0x100
 
-static void held_press(int what)
+static void held(int what, int down)
 {
     if (what >= HELD_ACT)
-        action(what - HELD_ACT, 1);
+        action(what - HELD_ACT, down);
     else
-        hold_vk(what, 1);
-}
-
-static void held_release(int what)
-{
-    if (what >= HELD_ACT)
-        action(what - HELD_ACT, 0);
-    else
-        hold_vk(what, 0);
+        hold_vk(what, down);
 }
 
 /* --- the keyboard ----------------------------------------------------------------------------- */
 
-static uint16_t key_held[SDL_NUM_SCANCODES];   /* what each key pressed (HELD_ACT + action, or a key) */
+static uint16_t key_held[SDL_NUM_SCANCODES];   /* what each key holds, as in held() */
 
-/* the keys the original reads while playing: moved to other keys, they do nothing here */
+/* a key the game reads while playing; it only works through a binding, so rebinding moves it */
 static int game_vk(int vk)
 {
-    return vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_SPACE ||
-           vk == VK_INSERT || vk == 'Z';
+    for (int a = 0; a < ACT_COUNT; a++)
+        if (vk && input_action_vk(a) == vk)
+            return 1;
+    return 0;
 }
 
 static int modifier_held(SDL_Keymod mod, SDL_Keymod which, SDL_Scancode l, SDL_Scancode r)
 {
-    /* Ctrl or Alt bound to an action (Ctrl to fire, say) is not a modifier */
+    /* Ctrl or Alt bound to an action (say Ctrl to fire) is not a modifier */
     return (mod & which) && input_action_of(DEV_KEYBOARD, l) < 0 && input_action_of(DEV_KEYBOARD, r) < 0;
 }
 
@@ -1239,16 +1238,10 @@ static void keyboard_event(const SDL_KeyboardEvent *k)
 }
 
 /* --- gamepads --------------------------------------------------------------------------------
- * A gamepad SDL knows the layout of (Xbox, PlayStation, Switch, Steam Deck, the built-in controls of
- * Android handhelds such as the Retroid Pocket, AYN Odin and Anbernic): its buttons do what the
- * Gamepad page of Port Settings says (d-pad to move, A or LB to jump, B or RB to fire, X fires too,
- * Start pauses, Back is the menu, RT fast-forwards, LT rewinds, R3 and L3 quick save and load); the
- * left stick always moves and Guide always opens the menu. In the menus the d-pad and stick move,
- * A is Enter, B is Esc, RB and LB change pages. Any other joystick: hat or first stick to move,
- * buttons 0 and 3 to jump, 1 and 2 to fire, 4 and 5 like the shoulder buttons, the rest open the
- * menu. Each input lets go of what it pressed (even if a menu opened meanwhile), and a gamepad that
- * goes away lets go of all of it. Layouts SDL doesn't know can be added in gamecontrollerdb.txt (in
- * the game folder or the save folder) or $SDL_GAMECONTROLLERCONFIG. */
+ * Gamepads SDL knows use the Gamepad page's bindings; the left stick always moves and Guide opens
+ * the menu. In menus the buttons are fixed (A Enter, B Esc, LB/RB pages). Plain joysticks get a
+ * fixed layout (joy_button). Each input remembers what it pressed and releases exactly that, even
+ * if a menu opened meanwhile. */
 
 enum {
     IN_TRIGGER_L = SDL_CONTROLLER_BUTTON_MAX, IN_TRIGGER_R,
@@ -1263,7 +1256,7 @@ typedef struct {
     SDL_GameController *gc;     /* a gamepad */
     SDL_Joystick *joy;          /* or a plain joystick */
     SDL_JoystickID id;
-    uint16_t held[IN_COUNT];    /* what each input pressed (a key or HELD_ACT + action), 0 for none */
+    uint16_t held[IN_COUNT];    /* what each input holds, as in held(); 0 for none */
 } Pad;
 
 #define MAX_PADS 8
@@ -1277,18 +1270,17 @@ static Pad *pad_find(SDL_JoystickID id)
     return NULL;
 }
 
-/* an input of a pad is pressed or let go: it presses what (a key, or HELD_ACT + an action), and
- * lets go of what it pressed */
+/* a pad input pressed (holding what) or released (letting go of what it held) */
 static void pad_input(Pad *p, int in, int pressed, int what)
 {
     if (pressed && !p->held[in] && what > 0) {
         p->held[in] = (uint16_t)what;
-        held_press(what);
+        held(what, 1);
         touch_shown = 0;
     } else if (!pressed && p->held[in]) {
         int w = p->held[in];
         p->held[in] = 0;
-        held_release(w);
+        held(w, 0);
     }
 }
 
@@ -1315,7 +1307,7 @@ static void pad_add(int index)
         } else {
             const char *name = SDL_JoystickNameForIndex(index);
             if (name && strstr(name, "Accelerometer"))
-                return;             /* a tilt sensor, not a pad (with SDL's hint not taken) */
+                return;             /* a tilt sensor, in case SDL ignored the hint */
             p->joy = SDL_JoystickOpen(index);
             if (p->joy)
                 plat_log("joystick (no known layout; hat, stick and buttons 0-3 used): %s",
@@ -1340,7 +1332,7 @@ static void pad_remove(SDL_JoystickID id)
     memset(p, 0, sizeof *p);
 }
 
-/* what a gamepad input does: in the menus the usual (fixed), while playing the player's bindings */
+/* what a gamepad input does: fixed in menus, the player's bindings while playing */
 static int pad_what(int in)
 {
     if (ui_active()) {
@@ -1376,7 +1368,7 @@ static void pad_button(Pad *p, int button, int down)
         pad_input(p, button, down, down ? pad_what(button) : 0);
 }
 
-/* a stick (or hat) axis as two inputs: neg..pos */
+/* a stick or hat axis as two inputs: in_neg and in_neg + 1 */
 static void pad_dir(Pad *p, int in_neg, int vk_neg, int vk_pos, int d)
 {
     pad_input(p, in_neg, d < 0, vk_neg);
@@ -1427,7 +1419,7 @@ static void joy_hat(Pad *p, int value)
     pad_dir(p, IN_HAT_U, VK_UP, VK_DOWN, value & SDL_HAT_UP ? -1 : value & SDL_HAT_DOWN ? 1 : 0);
 }
 
-/* layouts for gamepads SDL doesn't know: gamecontrollerdb.txt in the game or save folder */
+/* extra gamepad layouts from gamecontrollerdb.txt in the game or save folder */
 static void pad_load_mappings(void)
 {
     const char *dirs[2] = {w16_game_dir(), w16_save_dir()};
@@ -1445,7 +1437,7 @@ static void pad_event(const SDL_Event *e)
 {
     Pad *p;
     switch (e->type) {
-    case SDL_JOYDEVICEADDED:        /* every pad comes as a joystick too: pad_add sorts them */
+    case SDL_JOYDEVICEADDED:        /* gamepads also show up as joysticks: pad_add skips repeats */
     case SDL_CONTROLLERDEVICEADDED:
         pad_add(e->jdevice.which);
         break;
@@ -1462,7 +1454,7 @@ static void pad_event(const SDL_Event *e)
         if ((p = pad_find(e->caxis.which)) && p->gc)
             pad_axis(p, e->caxis.axis, e->caxis.value);
         break;
-    /* a plain joystick's events (a gamepad's come as controller events above) */
+    /* plain joysticks only; gamepads send the controller events above */
     case SDL_JOYBUTTONDOWN:
     case SDL_JOYBUTTONUP:
         if ((p = pad_find(e->jbutton.which)) && p->joy)
@@ -1481,9 +1473,9 @@ static void pad_event(const SDL_Event *e)
     }
 }
 
-/* --- setting a binding: the next key or button pressed ---------------------------------------- */
+/* --- setting a binding ------------------------------------------------------------------------ */
 
-/* returns 1 if the event went to the binding being set */
+/* returns 1 if the event was used for the binding being set */
 static int capture_event(const SDL_Event *e)
 {
     if (capture.row < 0)
@@ -1498,7 +1490,7 @@ static int capture_event(const SDL_Event *e)
         if (e->key.repeat)
             return 1;
         if (e->key.keysym.scancode == SDL_SCANCODE_ESCAPE || e->key.keysym.scancode == SDL_SCANCODE_AC_BACK)
-            capture.row = -1;       /* Esc: leave it as it was */
+            capture.row = -1;       /* Esc cancels */
         else if (dev == DEV_KEYBOARD) {
             input_bind(dev, act, capture.slot, e->key.keysym.scancode);
             capture.row = -1;
@@ -1524,7 +1516,7 @@ static int capture_event(const SDL_Event *e)
         return 1;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_FINGERDOWN:
-        capture.row = -1;           /* a click or a touch elsewhere */
+        capture.row = -1;           /* a click or touch cancels */
         return 0;
     }
     return 0;
@@ -1564,8 +1556,7 @@ int plat_pump(void)
             quit_requested = 1;
             break;
         case SDL_APP_WILLENTERBACKGROUND:
-            /* Android pauses the app now and may close it later without a word: save the game
-             * at the next point between its messages (before the app stops at its next pump) */
+            /* Android may kill the app later without warning: autosave at the next safe point */
             state_request_autosave();
             break;
         case SDL_KEYDOWN:
@@ -1594,7 +1585,7 @@ int plat_pump(void)
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             if (e.button.which == SDL_TOUCH_MOUSEID)
-                break;          /* a finger: touch_event has it */
+                break;          /* touch_event handles fingers */
             mouse_event(e.button.x, e.button.y, e.button.button, e.type == SDL_MOUSEBUTTONDOWN);
             break;
         case SDL_JOYDEVICEADDED: case SDL_JOYDEVICEREMOVED: case SDL_CONTROLLERDEVICEADDED:
@@ -1659,9 +1650,8 @@ int main(int argc, char **argv)
         plat_fatal("The MicroMan game files were not found.\n\nPut MICRO1.EXE and the other "
                    "MICRO1 files in a folder named gamefiles next to this program, or give their "
                    "folder on the command line.");
-    /* saves and settings: the --saves folder (made if need be), else the game folder if a file can
-     * be written there, else the user's own folder for programs' data (~/.local/share/MicroMan,
-     * %APPDATA%\\MicroMan, ...). Saves left next to the game files are still read from there. */
+    /* saves and settings: --saves, else the game folder if writable, else SDL's pref path
+     * (~/.local/share/MicroMan, %APPDATA%\\MicroMan, ...). Saves in the game folder are still read. */
     char sdir[1100];
     snprintf(sdir, sizeof sdir, "%s", gdir);
     if (saves_arg) {
@@ -1672,14 +1662,12 @@ int main(int argc, char **argv)
         char *pref = SDL_GetPrefPath("", "MicroMan");
         if (pref) {
             snprintf(sdir, sizeof sdir, "%s", pref);
-            size_t l = strlen(sdir);
-            if (l > 1 && (sdir[l - 1] == '/' || sdir[l - 1] == '\\'))
-                sdir[l - 1] = 0;
+            strip_trailing_sep(sdir);
             SDL_free(pref);
         }
     }
     char logpath[1100];
-    snprintf(logpath, sizeof logpath, "%s%cmicroman.log", sdir, PATH_SEP);
+    snprintf(logpath, sizeof logpath, "%s%cmicroman.log", sdir, HOST_SEP);
     log_file = hostfs_fopen(logpath, "w");
     if (!log_file)
         plat_log("cannot write the log %s: %s", logpath, strerror(errno));
@@ -1687,16 +1675,16 @@ int main(int argc, char **argv)
              SDL_MINOR_VERSION, SDL_PATCHLEVEL, SDL_GetPlatform());
     plat_log("game files: %s; saves: %s", gdir, sdir);
     w16_kernel_init(gdir, sdir);
-    snprintf(port_ini, sizeof port_ini, "%s%cmicroman.ini", sdir, PATH_SEP);
+    snprintf(port_ini, sizeof port_ini, "%s%cmicroman.ini", sdir, HOST_SEP);
     if (steam_deck()) {
-        cfg.fullscreen = 1;     /* the default there; the setting or --window still win */
+        cfg.fullscreen = 1;     /* default only: the ini setting or --window win */
         plat_log("Steam Deck");
     }
     load_settings();
     if (fs >= 0)
         cfg.fullscreen = fs;
 #ifdef __ANDROID__
-    cfg.fullscreen = 1;         /* a phone or tablet: always the whole screen */
+    cfg.fullscreen = 1;
 #endif
     if (sf_arg)
         snprintf(cfg.sound.soundfont, sizeof cfg.sound.soundfont, "%s", sf_arg);
@@ -1705,7 +1693,7 @@ int main(int argc, char **argv)
     w16_user_init();
     w16_sound_init();
     if (!SDL_HasScreenKeyboardSupport())
-        SDL_StartTextInput();   /* typed characters for the dialogs' edit boxes */
+        SDL_StartTextInput();   /* text for the dialogs' edit boxes */
     script_load();
     pad_load_mappings();
     for (int i = 0; i < SDL_NumJoysticks(); i++)

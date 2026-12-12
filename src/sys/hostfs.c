@@ -93,7 +93,6 @@ const char *hostfs_getenv(const char *name)
 #else
 #include <dirent.h>
 #include <strings.h>
-#include <unistd.h>
 
 FILE *hostfs_fopen(const char *path, const char *mode) { return fopen(path, mode); }
 
@@ -119,7 +118,7 @@ const char *hostfs_getenv(const char *name) { return getenv(name); }
 
 int hostfs_find(const char *dir, const char *name, char *buf, size_t size)
 {
-    /* the name as it is first, then (where case counts) any entry that differs only in case */
+    /* the exact name first, then on case-sensitive systems any entry that differs only in case */
     snprintf(buf, size, "%s%c%s", dir, HOST_SEP, name);
     if (hostfs_is_file(buf) || hostfs_is_dir(buf))
         return 1;

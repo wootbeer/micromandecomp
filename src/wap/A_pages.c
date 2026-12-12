@@ -1,21 +1,12 @@
-/* A_pages.c: the WAP engine's pages (the two 8-bit DIB buffers and showing them), the wipes, the
- * "pats" (draw requests), the RLE8 drawing, WAP_Init and WAP_Done.
+/* A_pages.c: WAP engine, 1:0000-1:179A and 2:A220-2:A970 of MICRO1.EXE: the two pages, the
+ * wipes, the pats (draw requests), WAP_Init and WAP_Done.
  *
- * 1:0000-1:179A and 2:A220-2:A970 of MICRO1.EXE.
- *
- * Page 1 is the work page the frame is drawn on, page 2 the background it is restored from; both are
- * bottom-up 8-bit DIBs of view width x (view height + 1) bytes, row y (from the top) at rowofs[y].
- */
+ * Page 1 is the frame being drawn, page 2 the background it is restored from. Both are bottom-up
+ * 8-bit DIBs of width x (height + 1) bytes; row y (from the top) is at row_offset[y]. */
 #include "wap.h"
 
-BOOL WAP_ShowPage(WAP *w, uint16_t page);
-BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect);
-BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat);
-BOOL WAP_LoadPageRLE(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page);
-
-/* 1:0000 */
-/* Sets up the view rectangle (on hdc), the two page buffers with their BITMAPINFOs and the row
- * offsets. The width must be a multiple of 4, both sides at most 0x500. */
+/* 1:0000: sets up the view, the two pages with their BITMAPINFOs and the row offsets. The width
+ * must be a multiple of 4, both sides at most 0x500. */
 BOOL WAP_InitPages(WAP *w, RECT rc, HDC hdc, int16_t arg)
 {
     uint16_t width, height;
@@ -107,9 +98,8 @@ BOOL WAP_InitPages(WAP *w, RECT rc, HDC hdc, int16_t arg)
     return TRUE;
 }
 
-/* 1:0346 */
-/* Shows page 1 or 2 in the view: with the wipe set by WAP_SetWipe (once), or straight. Page 0
- * does nothing. */
+/* 1:0346: shows page 1 or 2, with the wipe set by WAP_SetWipe if any (once). Page 0 does
+ * nothing. */
 BOOL WAP_ShowPage(WAP *w, uint16_t page)
 {
     uint8_t *bits;
@@ -138,8 +128,7 @@ BOOL WAP_ShowPage(WAP *w, uint16_t page)
     return TRUE;
 }
 
-/* 1:03f0 */
-/* Copies page `from` to page `to`, pixels and colour table; `to` 0 shows `from` instead. */
+/* 1:03f0: copies page `from` to page `to`, pixels and colour table; `to` 0 shows `from` */
 BOOL WAP_CopyPage(WAP *w, uint16_t from, uint16_t to)
 {
     uint32_t *src, *dst;
@@ -172,10 +161,9 @@ BOOL WAP_CopyPage(WAP *w, uint16_t from, uint16_t to)
     return TRUE;
 }
 
-/* 1:0602 */
-/* Puts the frame on the screen. After a full redraw was asked for (f2624): forgets the pats,
- * frees the sprites marked for deletion, shows page 1 whole and restores page 1 from page 2;
- * otherwise draws only what changed (WAP_ShowPats, WAP_ShowSprites). */
+/* 1:0602: puts the frame on the screen. With full_redraw set: forgets the pats, frees the sprites
+ * marked to go, shows all of page 1 and restores it from page 2. Otherwise shows only what
+ * changed (WAP_ShowPats, WAP_ShowSprites). */
 BOOL WAP_ShowFrame(WAP *w)
 {
     WAPSPRITE *spr;
@@ -188,7 +176,6 @@ BOOL WAP_ShowFrame(WAP *w)
             if (spr->id == -1)
                 continue;
             if ((spr->flags & 1) && spr != NULL) {
-                /* one fewer of its class (the class counters, in this order) */
                 switch (spr->cls) {
                 case 1: w->class1_used--; break;
                 case 2: w->class2_used--; break;
@@ -199,7 +186,7 @@ BOOL WAP_ShowFrame(WAP *w)
                 case 7: w->class7_used--; break;
                 }
                 if ((spr->obj_flags & 0x2000) && (spr->obj_flags & 2))
-                    spr->obj->flags |= 0x4000;    /* byte 53 |= 0x40 */
+                    spr->obj->flags |= 0x4000;
                 spr->id = -1;
                 spr->proc = 0;
                 w->sprites_live--;
@@ -224,8 +211,7 @@ BOOL WAP_ShowFrame(WAP *w)
     return TRUE;
 }
 
-/* 1:0780 */
-/* Loads an 8-bit BMP (uncompressed or RLE8) of exactly the view's size into page 1 or 2. */
+/* 1:0780: loads an 8-bit BMP (uncompressed or RLE8) of exactly the view's size into page 1 or 2 */
 BOOL WAP_LoadPage(WAP *w, LPCSTR name, int16_t page)
 {
     char path[128];
@@ -328,11 +314,10 @@ fail:
     return FALSE;
 }
 
-/* 1:0a48 */
-/* Shows a page with a wipe: 1 rows from the middle out, 2 rows from the top and bottom in,
- * 3 columns from the sides in, 4 columns from the middle out, 5 a box growing from the middle,
- * 6 a box shrinking from the edges; 99 picks one of them at random; 0 or anything else shows the
- * page straight. Pages other than 1 and 2 do nothing. */
+/* 1:0a48: shows a page with a wipe: 1 rows from the middle out, 2 rows from the top and bottom
+ * in, 3 columns from the sides in, 4 columns from the middle out, 5 a box growing from the middle,
+ * 6 a box shrinking from the edges, 99 one of them at random. Any other effect shows the page
+ * straight. */
 BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect)
 {
     uint8_t *bits;
@@ -442,7 +427,7 @@ BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect)
                     COL(b);
                 if (a > 0)
                     a--;
-                /* original compares a, not b: b always steps (COL(b) is guarded) */
+                /* original bug: tests a, not b, so b always steps (COL(b) is guarded) */
                 if (width - 1 > a)
                     b++;
             } while (--n != 0);
@@ -474,8 +459,8 @@ BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect)
             } while (--n != 0);
         }
     } else if (effect == 6) {
-        /* a box shrinking from the edges (its sides cross over and keep going: the original
-         * passes the negative sizes on) */
+        /* a box shrinking from the edges. Original bug: the sides cross over and keep going,
+         * and the negative sizes are passed on */
         width = w->width;
         height = w->height;
         l = 0;
@@ -513,8 +498,7 @@ BOOL WAP_WipePage(WAP *w, int16_t page, int16_t effect)
 #undef HSEG
 }
 
-/* 1:11a6 */
-/* Sets the wipe the next WAP_ShowPage shows its page with. */
+/* 1:11a6: sets the wipe for the next WAP_ShowPage */
 BOOL WAP_SetWipe(WAP *w, int16_t effect)
 {
     if (w == NULL)
@@ -523,8 +507,7 @@ BOOL WAP_SetWipe(WAP *w, int16_t effect)
     return TRUE;
 }
 
-/* 1:11c8 */
-/* Allocates the pat list: 0x400 pats of 0x28 bytes. */
+/* 1:11c8: allocates the pat list, 0x400 pats */
 BOOL WAP_InitPats(WAP *w, uint16_t arg)
 {
     HGLOBAL mem;
@@ -532,7 +515,7 @@ BOOL WAP_InitPats(WAP *w, uint16_t arg)
     if (w == NULL)
         return FALSE;
     w->f4bb0 = arg;
-    mem = GlobalAlloc(GMEM_FIXED, 0x400 * sizeof(WAPPAT))         /* 0xA000 */;
+    mem = GlobalAlloc(GMEM_FIXED, 0x400 * sizeof(WAPPAT));
     if (mem == NULL)
         return FALSE;
     w->pats = GlobalLock(mem);
@@ -542,8 +525,7 @@ BOOL WAP_InitPats(WAP *w, uint16_t arg)
     return TRUE;
 }
 
-/* 1:1226 */
-/* Adds a pat (image frame drawn at x, y) to this frame's list; NULL when the list is full. */
+/* 1:1226: adds a pat (an image frame drawn at x, y) to this frame's list; NULL when it is full */
 WAPPAT *WAP_AddPat(WAP *w, int16_t x, int16_t y, int16_t image, int16_t frame)
 {
     uint16_t n;
@@ -565,9 +547,7 @@ WAPPAT *WAP_AddPat(WAP *w, int16_t x, int16_t y, int16_t image, int16_t frame)
     return pat;
 }
 
-/* 1:12b4 */
-/* Draws every pat on page 1: RLE images (flag 1) with WAP_DrawPatNoClip, the others with WAP_DrawPat.
- * Returns how many were drawn. */
+/* 1:12b4: draws every pat on page 1 (draw_flags bit 0: unclipped); returns how many */
 uint16_t WAP_DrawPats(WAP *w)
 {
     uint16_t drawn = 0;
@@ -589,10 +569,9 @@ uint16_t WAP_DrawPats(WAP *w)
     return drawn;
 }
 
-/* 1:1336 */
-/* Draws a pat whose image frame is RLE8, centred on (x, y), on page 1, and (unless its flag f0a 1
- * says not to) copies the rectangle to page 2 as well. Not clipped: a pat partly outside the view
- * is not drawn. Records the rectangle drawn in f18 to f26. */
+/* 1:1336: draws a pat's RLE8 frame, centred on (x, y), on page 1 and, unless flags bit 0 is
+ * set, copies the rectangle to page 2. Not clipped: a pat partly outside the view is not drawn.
+ * Records the rectangle drawn. */
 BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat)
 {
     int16_t imgi, fr, iw, ih, x0, y0, y, ytop;
@@ -647,8 +626,7 @@ BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat)
                 dst += *src++;
                 src++;
             } else if (c2 == 0) {
-                /* end of line: up one row (at the end rowp may step before rowofs[0]; it is not
-                 * used then) */
+                /* end of line: up one row (rowp can end before row_offset[0], unread) */
                 y--;
                 rowp--;
                 dst = w->page1 + *rowp + (int32_t)x0;
@@ -667,8 +645,7 @@ BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat)
     if (pat->flags & 1)
         return TRUE;
 
-    /* copy the rectangle to page 2, a row at a time from the top, in whole dwords (one more than
-     * the width needs) */
+    /* copy the rectangle to page 2 in whole dwords, one more than the width needs */
     ofs = (uint32_t)pat->drawn_offset;
     ry = pat->drawn_top;
     if ((uint32_t)ry > (uint32_t)(int32_t)pat->drawn_bottom)
@@ -689,10 +666,9 @@ BOOL WAP_DrawPatNoClip(WAP *w, WAPPAT *pat)
     return TRUE;
 }
 
-/* 2:a220 */
-/* Two rectangles (left, top, right, bottom) close enough: each left and right edge within dx of
- * the other's, each top and bottom within dy. If so, out gets the rectangle around both, its
- * width and height, and the smaller of ka and kb; returns TRUE. A rectangle with left -1 is none. */
+/* 2:a220: if rectangles a and b (left, top, right, bottom; left -1: none) have their edges within
+ * dx and dy of each other, out gets the rectangle around both, its width and height, and the
+ * smaller of ka and kb, and TRUE is returned. */
 BOOL WAP_MergeRects(const int16_t *a, uint16_t ka, const int16_t *b, uint16_t kb, int16_t dx,
                 int16_t dy, int16_t *out)
 {
@@ -722,8 +698,7 @@ BOOL WAP_MergeRects(const int16_t *a, uint16_t ka, const int16_t *b, uint16_t kb
     return TRUE;
 }
 
-/* 2:a30c */
-/* Reads the RLE8 bits of a BMP (bih->biSizeImage bytes from f) and unpacks them into page 1 or 2. */
+/* 2:a30c: reads a BMP's RLE8 bits from f and unpacks them into page 1 or 2 */
 BOOL WAP_LoadPageRLE(WAP *w, HFILE f, const BITMAPINFOHEADER *bih, int16_t page)
 {
     HGLOBAL mem;
@@ -788,7 +763,7 @@ read_done:
                 dst += *src++;
                 src++;
             } else if (c2 == 0) {
-                /* end of line (rowp may step before rowofs[0] at the end; not used then) */
+                /* end of line (rowp can end before row_offset[0], unread) */
                 rowp--;
                 y--;
                 dst = (page == 1 ? w->page1 : w->page2) + *rowp;
@@ -807,8 +782,7 @@ read_done:
     return TRUE;
 }
 
-/* 2:a602 */
-/* Allocates and clears the WAP context. Notes whether the display has a palette. */
+/* 2:a602: allocates and clears the WAP context */
 WAP *WAP_Init(HWND hwnd, int16_t arg)
 {
     HGLOBAL mem;
@@ -817,7 +791,7 @@ WAP *WAP_Init(HWND hwnd, int16_t arg)
 
     if (hwnd == NULL)
         return NULL;
-    mem = GlobalAlloc(GMEM_FIXED, sizeof(WAP))    /* 0x8F2C in the original */;
+    mem = GlobalAlloc(GMEM_FIXED, sizeof(WAP));
     if (mem == NULL)
         return NULL;
     w = GlobalLock(mem);
@@ -881,16 +855,14 @@ WAP *WAP_Init(HWND hwnd, int16_t arg)
     return w;
 }
 
-/* 2:a77a */
-/* Frees everything: the images' memory, the palettes, the pages, the rooms' memory, the sprites
- * and the context itself. */
+/* 2:a77a: frees the images, the palettes, the pages, the rooms, the sprites and the context */
 void WAP_Done(WAP *w)
 {
     int i;
     WAPIMAGE *img;
     WAPROOM *room;
 
-    /* A handle is cleared only when GlobalFree fails (it returns NULL on success): a bug, kept. */
+    /* original bug: a handle is cleared only when GlobalFree fails */
     if (w != NULL) {
         for (i = 0, img = w->images; i < 0x100; i++, img++) {
             if (img->frame_offset_mem != NULL) {
@@ -946,7 +918,7 @@ void WAP_Done(WAP *w)
             GlobalFree(w->sprites_mem);
         }
     }
-    /* the original does this even when w is NULL (and would fault) */
+    /* original bug: done even when w is NULL */
     GlobalUnlock(w->self_mem);
     GlobalFree(w->self_mem);
 }

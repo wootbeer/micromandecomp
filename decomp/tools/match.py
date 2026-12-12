@@ -289,21 +289,22 @@ def status():
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == 'all':
         return status()
-    if len(sys.argv) < 3:
+    if len(sys.argv) < 3 or (sys.argv[1] == 'dis' and len(sys.argv) < 4):
         print(__doc__)
         return 2
-    if sys.argv[1] == 'all':
-        return status()
     cmd, path = sys.argv[1], sys.argv[2]
     flags = sys.argv[3:] or DEFAULT_FLAGS
     if '/c' not in flags:
         flags = ['/c'] + flags
     if cmd == 'dis':
-        o = Obj(open(path, 'rb').read())
-        code, fix = o.function(sys.argv[3])
+        got = Obj(open(path, 'rb').read()).function(sys.argv[3])
+        if got is None:
+            print(f'{sys.argv[3]}: not in the object file')
+            return 1
+        code, fix = got
         print('\n'.join(disasm(code, 0, fix)))
         return 0
-    data, out = compile_c(path, flags, include=os.path.join(os.path.dirname(os.path.abspath(path))))
+    data, out = compile_c(path, flags, include=os.path.dirname(os.path.abspath(path)))
     msgs = [l for l in out.splitlines()
             if l.strip() and not l.lower().startswith(('microsoft', 'copyright')) and l.strip().lower() != 't.c']
     if msgs:

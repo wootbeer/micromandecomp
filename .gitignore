@@ -1,21 +1,43 @@
 # game files: never committed, bring your own
 gamefiles/
-*.EXE
-*.exe
-*.DLL
-*.dll
-*.IMG
-*.RMP
-*.PG1
-*.PG2
-*.M0[1-4]
-*.GSF
-MICRO1.WAV
+*.[Ee][Xx][Ee]
+*.[Dd][Ll][Ll]
+*.[Ii][Mm][Gg]
+*.[Rr][Mm][Pp]
+*.[Pp][Gg][12]
+*.[Mm]0[1-4]
+*.[Gg][Ss][Ff]
+[Mm][Ii][Cc][Rr][Oo]1.*
+*.[Ii][Nn][Ii]
+*.[Ww][Aa][Vv]
+*.zip
+*.iso
+
+# saves, save states and logs
+*.st[0-9]
+*.log
+
 # build output
 build/
 build-*/
+dist/
+*.apk
+*.aab
 __pycache__/
 *.pyc
-# signing keys: never committed (docs/RELEASING.md)
+
+# signing keys and local settings (docs/RELEASING.md)
 *.jks
 *.keystore
+*.p12
+*.pem
+local.properties
+.env
+
+# editors
+.vs/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

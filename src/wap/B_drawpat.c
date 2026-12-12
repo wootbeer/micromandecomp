@@ -1,26 +1,20 @@
-/* B_drawpat.c: WAP pat drawing (clipped RLE8) and showing the pats, 1:179A to 1:3D26 of MICRO1.EXE.
+/* B_drawpat.c: WAP engine, 1:179A to 1:3D26 of MICRO1.EXE: drawing a pat clipped, and showing
+ * the pats.
  *
- * 1:179A draws one sprite into the work page (WAP+2F40) and records the rectangle it covered;
- * 1:3C74 sends the recorded rectangles to the screen.
- *
- * The sprite images are BMP-style RLE8, stored bottom row first. Each code is two bytes (a, b):
+ * The images are BMP-style RLE8, bottom row first. Each code is two bytes (a, b):
  *   a != 0        a run: a pixels of colour b
  *   0, 0          end of the row
  *   0, 1          end of the image
- *   0, 2, dx, dy  skip: move dx pixels along the row (dy is read and ignored)
- *   0, n (n >= 3) n literal pixels follow, padded to an even count
- * Every pixel of a run or a literal is written, colour 0 too: transparency is the skips. The
- * original has one blitter per flip, with the clipping written out for each; they are the two row
- * walkers below (left-to-right and right-to-left), walking the rows up or down.
- */
-#include <string.h>
-
+ *   0, 2, dx, dy  skip dx pixels along the row (dy is ignored)
+ *   0, n (n >= 3) n literal pixels, padded to an even count
+ * Colour 0 is drawn too: transparency comes only from skips. The original has one blitter per
+ * flip; here they are two row walkers, left to right and right to left. */
 #include "wap.h"
 
 /* end of a row, or of the image */
 enum { ROW_END, IMAGE_END };
 
-/* Reads one row's codes without drawing them; IMAGE_END at an end-of-image code. */
+/* skips one row's codes; IMAGE_END at an end-of-image code */
 static int skip_row(const uint8_t **pp)
 {
     const uint8_t *p = *pp;
@@ -48,7 +42,7 @@ static int skip_row(const uint8_t **pp)
     return ROW_END;
 }
 
-/* Skips the rest of a row whose current code (a, b) has not been handled yet. */
+/* skips the rest of a row whose current code (a, b) has not been handled yet */
 static int skip_rest_of_row(const uint8_t **pp, uint8_t a, uint8_t b)
 {
     const uint8_t *p = *pp;
@@ -75,7 +69,7 @@ static int skip_rest_of_row(const uint8_t **pp, uint8_t a, uint8_t b)
     return ROW_END;
 }
 
-/* The page offsets of a row's clip edges and of its first pixel. */
+/* the page offsets of a row's clip edges and of its first pixel */
 static void row_start(WAP *w, WAPPAT *spr, int16_t row, int16_t firstx, int32_t *clipl,
                       int32_t *clipr, int32_t *x)
 {
@@ -86,10 +80,9 @@ static void row_start(WAP *w, WAPPAT *spr, int16_t row, int16_t firstx, int32_t 
     *x = base + firstx;
 }
 
-/* Draws rows left to right, from `row` stepping by `step` (-1 up the page, +1 down) while the row
- * has not passed `last`, starting each row at column `firstx`. Returns at the end of the image or
- * past the last row. (The original works out the next row's offsets before testing it against
- * `last`; here that is done only for rows drawn, so the row table is never read out of range.) */
+/* Draws rows left to right, from `row` stepping by `step` (-1 up, +1 down) until past `last`,
+ * each starting at column `firstx`. The original works out the next row's offsets before testing
+ * it against `last`; here only drawn rows are looked up, so row_offset is never read out of range. */
 static void draw_rows_ltr(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, int16_t step,
                           int16_t last, int16_t firstx)
 {
@@ -136,9 +129,8 @@ static void draw_rows_ltr(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, in
                 b += (uint8_t)(x - clipl);
                 x = clipl;
                 if (b + clipl > clipr + 1) {
-                    /* clipped on both sides. Bug kept: the source skips the literal's whole
-                     * length less what was drawn, not its clipped length, so it lands
-                     * (clipl - x) bytes past the literal's end */
+                    /* clipped on both sides. Original bug: skips the literal's whole length
+                     * less what was drawn, so it lands (clipl - x) bytes past its end */
                     n = (uint8_t)(clipr - x + 1);
                     for (i = 0; i < n; i++)
                         page[x++] = *p++;
@@ -188,7 +180,7 @@ static void draw_rows_ltr(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, in
     }
 }
 
-/* The same, mirrored: each row is drawn right to left from column `firstx`. */
+/* the same, mirrored: each row is drawn right to left from column `firstx` */
 static void draw_rows_rtl(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, int16_t step,
                           int16_t last, int16_t firstx)
 {
@@ -283,12 +275,9 @@ static void draw_rows_rtl(WAP *w, WAPPAT *spr, const uint8_t *p, int16_t row, in
     }
 }
 
-/* 1:179a
- * Draws a sprite into the work page (WAP+2F40) and records the rectangle drawn in spr->f18 to
- * f24 (and f16, the rectangle's first scan line counted from the bottom, for SetDIBitsToDevice).
- * Unless spr->f0a bit 0 is set, the rectangle is then copied to the second page (WAP+2F44).
- * Returns 0 if the sprite is free, has no image or frame, or its frame is past four times the
- * image's frame count; 1 otherwise (spr->f18 is -1 when the sprite was wholly outside its clip). */
+/* 1:179a: draws a pat onto page 1, clipped, and records the rectangle drawn (drawn_left -1: none).
+ * Unless flags bit 0 is set, the rectangle is then copied to page 2. Returns 0 for a free pat, no
+ * image or frame, or a frame past four times the frame count; 1 otherwise. */
 int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
 {
     WAPIMAGE *img;
@@ -304,7 +293,6 @@ int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
     frame = spr->frame - 1;
     width = img->width;
     height = img->height;
-    /* (f02, f04) is the sprite's centre */
     left = spr->x - ((uint16_t)width >> 1) + 1;
     top = spr->y - ((uint16_t)height >> 1) + 1;
 
@@ -322,9 +310,8 @@ int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
         return 1;
     }
 
-    /* the flips: bit 2 upside down, bit 4 mirrored, bit 8 or both bits both. Frames past the
-     * image's count pick a flip instead: the second set mirrored, the third upside down (both if
-     * bit 4 is set), the fourth both */
+    /* draw_flags 2 upside down, 4 mirrored, 8 both. Frames past the image's count pick a flip
+     * instead: the second set mirrored, the third upside down (both with 4), the fourth both */
     flags = spr->draw_flags;
     nframes = img->frame_count;
     if (nframes <= frame) {
@@ -358,7 +345,7 @@ int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
 
     p = img->data + img->frame_offset[frame];
     if (!vflip) {
-        /* the stored rows run bottom up: start at the bottom row, skipping those below the clip */
+        /* rows are stored bottom up: skip those below the clip */
         row = bottom;
         last = top;
         if (spr->clip_top > last)
@@ -399,8 +386,7 @@ int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
 
     if (spr->flags & 1)
         return 1;
-    /* copy the rectangle to the second page, a row at a time, in whole longs: a long more than
-     * the width divided by 4, so up to 4 bytes past its right edge */
+    /* copy the rectangle to page 2 in whole dwords, up to 4 bytes past its right edge */
     off = spr->drawn_offset;
     r = spr->drawn_top;
     if ((uint32_t)r > (uint32_t)(int32_t)spr->drawn_bottom)
@@ -415,10 +401,8 @@ int16_t WAP_DrawPat(WAP *w, WAPPAT *spr)
     }
 }
 
-/* 1:3c74
- * Sends every rectangle in the list at WAP+4BB2 (WAP+4BAE of them) from the work page to the
- * screen, skipping free entries and those drawn nowhere, and empties the list. Returns how many
- * were sent. */
+/* 1:3c74: copies every drawn pat's rectangle from page 1 to the window and empties the list;
+ * returns how many */
 int16_t WAP_ShowPats(WAP *w)
 {
     WAPPAT *d = w->pats;

@@ -1,8 +1,7 @@
-/* win16.h: the part of Windows 3.1 that MicroMan uses, for the port.
+/* win16.h: the part of Windows 3.1 that MicroMan uses.
  *
- * The game and the WAP engine call these by their Windows names, as the original did; the names are
- * macros for w16_ functions (src/sys/win16.c) so they never clash with a real Windows SDK. Handles are
- * opaque pointers. Far and huge pointers are plain pointers.
+ * The game calls these by their Windows names. The names are macros for w16_ functions (w16_*.c) so
+ * they never clash with a real Windows SDK. Handles are opaque pointers. Far pointers are plain ones.
  */
 #ifndef WIN16_H
 #define WIN16_H
@@ -14,8 +13,7 @@
 extern "C" {
 #endif
 
-/* The game's WinMain under another name: on Windows, WinMain is where a program starts, and the
- * game's would start before the port (SDL's WinMain runs the port's main, which calls the game's). */
+/* renamed so it does not replace SDL's WinMain, which runs the port's main */
 #define WinMain game_WinMain
 
 /* --- types ------------------------------------------------------------------------------------- */
@@ -32,11 +30,10 @@ typedef LONG LRESULT;
 typedef int HFILE;              /* _lopen and friends; HFILE_ERROR on failure */
 typedef char *LPSTR;
 typedef const char *LPCSTR;
-typedef void *LPVOID;
 
 typedef struct w16_object *HANDLE;
-typedef HANDLE HWND, HDC, HGLOBAL, HLOCAL, HPALETTE, HMENU, HINSTANCE, HICON, HCURSOR, HACCEL,
-    HRSRC, HGDIOBJ, HBRUSH;
+typedef HANDLE HWND, HDC, HGLOBAL, HPALETTE, HMENU, HINSTANCE, HICON, HCURSOR, HACCEL, HRSRC,
+    HGDIOBJ, HBRUSH;
 
 typedef LRESULT (*WNDPROC)(HWND, UINT, WPARAM, LPARAM);
 typedef BOOL (*DLGPROC)(HWND, UINT, WPARAM, LPARAM);
@@ -45,13 +42,10 @@ typedef void *FARPROC;
 
 #define TRUE 1
 #define FALSE 0
-#define NULL_HANDLE ((HANDLE)0)
 #define HFILE_ERROR (-1)
 
 #define LOWORD(l) ((WORD)(DWORD)(l))
 #define HIWORD(l) ((WORD)((DWORD)(l) >> 16))
-#define LOBYTE(w) ((BYTE)(w))
-#define HIBYTE(w) ((BYTE)((WORD)(w) >> 8))
 #define MAKELONG(lo, hi) ((LONG)(((WORD)(lo)) | ((DWORD)((WORD)(hi))) << 16))
 #define MAKEINTRESOURCE(i) ((LPCSTR)(uintptr_t)(WORD)(i))
 
@@ -94,7 +88,6 @@ typedef struct {
 } TEXTMETRIC;
 
 #pragma pack(push, 1)
-typedef struct { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; } RGBQUAD;
 typedef struct { BYTE peRed, peGreen, peBlue, peFlags; } PALETTEENTRY;
 typedef struct {
     WORD palVersion;            /* 0x300 */
@@ -128,19 +121,13 @@ typedef struct {
 /* window messages */
 #define WM_CREATE 0x0001
 #define WM_DESTROY 0x0002
-#define WM_MOVE 0x0003
-#define WM_SIZE 0x0005
 #define WM_ACTIVATE 0x0006
-#define WM_SETFOCUS 0x0007
-#define WM_KILLFOCUS 0x0008
 #define WM_PAINT 0x000F
 #define WM_CLOSE 0x0010
 #define WM_QUERYENDSESSION 0x0011
 #define WM_QUIT 0x0012
 #define WM_QUERYOPEN 0x0013
 #define WM_ERASEBKGND 0x0014
-#define WM_ACTIVATEAPP 0x001C
-#define WM_GETMINMAXINFO 0x0024
 #define WM_KEYDOWN 0x0100
 #define WM_KEYUP 0x0101
 #define WM_CHAR 0x0102
@@ -151,24 +138,13 @@ typedef struct {
 #define WM_SYSCOMMAND 0x0112
 #define WM_TIMER 0x0113
 #define WM_INITMENU 0x0116
-#define WM_INITMENUPOPUP 0x0117
 #define WM_MENUSELECT 0x011F
-#define WM_ENTERIDLE 0x0121
-#define WM_MOUSEMOVE 0x0200
 #define WM_LBUTTONDOWN 0x0201
-#define WM_LBUTTONUP 0x0202
-#define WM_RBUTTONDOWN 0x0204
-#define WM_RBUTTONUP 0x0205
-#define WM_QUERYNEWPALETTE 0x030F
-#define WM_PALETTEISCHANGING 0x0310
 #define WM_PALETTECHANGED 0x0311
-#define WM_USER 0x0400
 #define MM_MCINOTIFY 0x03B9
 #define MCI_NOTIFY_SUCCESSFUL 0x0001
 
 /* virtual keys */
-#define VK_LBUTTON 0x01
-#define VK_RBUTTON 0x02
 #define VK_BACK 0x08
 #define VK_TAB 0x09
 #define VK_CLEAR 0x0C
@@ -189,28 +165,9 @@ typedef struct {
 #define VK_DOWN 0x28
 #define VK_INSERT 0x2D
 #define VK_DELETE 0x2E
-#define VK_NUMPAD0 0x60
-#define VK_NUMPAD1 0x61
-#define VK_NUMPAD2 0x62
-#define VK_NUMPAD3 0x63
-#define VK_NUMPAD4 0x64
-#define VK_NUMPAD5 0x65
-#define VK_NUMPAD6 0x66
-#define VK_NUMPAD7 0x67
-#define VK_NUMPAD8 0x68
-#define VK_NUMPAD9 0x69
 #define VK_F1 0x70
-#define VK_F2 0x71
-#define VK_F3 0x72
-#define VK_F4 0x73
-#define VK_F5 0x74
-#define VK_F6 0x75
-#define VK_F7 0x76
-#define VK_F8 0x77
 #define VK_F9 0x78
 #define VK_F10 0x79
-#define VK_F11 0x7A
-#define VK_F12 0x7B
 /* letters and digits are their ASCII codes: 'Z', '0' */
 
 /* MessageBox */
@@ -220,22 +177,14 @@ typedef struct {
 #define MB_YESNO 0x0004
 #define MB_ICONHAND 0x0010
 #define MB_ICONQUESTION 0x0020
-#define MB_ICONEXCLAMATION 0x0030
 #define MB_ICONASTERISK 0x0040
 #define MB_DEFBUTTON2 0x0100
-#define MB_SYSTEMMODAL 0x1000
-#define MB_TASKMODAL 0x2000
 #define IDOK 1
 #define IDCANCEL 2
-#define IDABORT 3
-#define IDRETRY 4
-#define IDIGNORE 5
 #define IDYES 6
 #define IDNO 7
 
 /* menus */
-#define MF_BYCOMMAND 0x0000
-#define MF_BYPOSITION 0x0400
 #define MF_ENABLED 0x0000
 #define MF_GRAYED 0x0001
 #define MF_DISABLED 0x0002
@@ -245,31 +194,12 @@ typedef struct {
 /* ShowWindow */
 #define SW_HIDE 0
 #define SW_SHOWNORMAL 1
-#define SW_SHOWMINIMIZED 2
-#define SW_SHOWMAXIMIZED 3
-#define SW_SHOW 5
-#define SW_MINIMIZE 6
-#define SW_SHOWMINNOACTIVE 7
-#define SW_RESTORE 9
 
 /* window styles */
-#define WS_OVERLAPPED 0x00000000L
-#define WS_POPUP 0x80000000L
-#define WS_CHILD 0x40000000L
-#define WS_MINIMIZE 0x20000000L
-#define WS_VISIBLE 0x10000000L
 #define WS_CAPTION 0x00C00000L
-#define WS_BORDER 0x00800000L
 #define WS_SYSMENU 0x00080000L
-#define WS_THICKFRAME 0x00040000L
 #define WS_MINIMIZEBOX 0x00020000L
-#define WS_MAXIMIZEBOX 0x00010000L
-#define WS_OVERLAPPEDWINDOW 0x00CF0000L
 #define CW_USEDEFAULT ((int16_t)0x8000)
-#define CS_VREDRAW 0x0001
-#define CS_HREDRAW 0x0002
-#define CS_BYTEALIGNCLIENT 0x1000
-#define CS_BYTEALIGNWINDOW 0x2000
 #define CS_DBLCLKS 0x0008
 #define CS_OWNDC 0x0020
 #define COLOR_APPWORKSPACE 12
@@ -294,24 +224,13 @@ typedef struct {
 #define SM_CYMENU 15
 #define MM_TEXT 1
 #define SYSPAL_STATIC 1
-#define SYSPAL_NOSTATIC 2
-#define PC_RESERVED 0x01
-#define PC_EXPLICIT 0x02
 #define PC_NOCOLLAPSE 0x04
-#define DIB_RGB_COLORS 0
 #define DIB_PAL_COLORS 1
 #define BI_RGB 0
 #define BI_RLE8 1
-#define DT_LEFT 0x0000
-#define DT_CENTER 0x0001
-#define DT_VCENTER 0x0004
-#define DT_WORDBREAK 0x0010
-#define DT_SINGLELINE 0x0020
 
 /* GetWinFlags */
 #define WF_PMODE 0x0001
-#define WF_CPU286 0x0002
-#define WF_CPU386 0x0004
 #define WF_CPU486 0x0008
 #define WF_STANDARD 0x0010
 #define WF_ENHANCED 0x0020
@@ -320,61 +239,31 @@ typedef struct {
 /* memory */
 #define GMEM_FIXED 0x0000
 #define GMEM_MOVEABLE 0x0002
-#define GMEM_ZEROINIT 0x0040
-#define GMEM_DISCARDABLE 0x0100
-#define GHND (GMEM_MOVEABLE | GMEM_ZEROINIT)
-#define LMEM_FIXED 0x0000
-#define LMEM_MOVEABLE 0x0002
-#define LMEM_ZEROINIT 0x0040
 
 /* files */
 #define OF_READ 0x0000
-#define OF_WRITE 0x0001
-#define OF_READWRITE 0x0002
-#define OF_SHARE_DENY_WRITE 0x0020
 #define SEEK_SET_W16 0
-#define SEEK_CUR_W16 1
-#define SEEK_END_W16 2
 
 /* sndPlaySound */
-#define SND_SYNC 0x0000
 #define SND_ASYNC 0x0001
-#define SND_NODEFAULT 0x0002
 #define SND_MEMORY 0x0004
 #define SND_LOOP 0x0008
 #define SND_NOSTOP 0x0010
 
 /* dialogs */
-#define BST_UNCHECKED 0
-#define BST_CHECKED 1
 #define BM_SETCHECK 0x0401
 #define EM_LIMITTEXT 0x0415
-#define EM_SETSEL 0x0401
-#define LB_ADDSTRING 0x0401
-#define LB_GETCURSEL 0x0409
 
 /* --- functions --------------------------------------------------------------------------------- */
 
-#define FatalExit w16_FatalExit
-#define FatalAppExit w16_FatalAppExit
 #define GetVersion w16_GetVersion
 #define GetWinFlags w16_GetWinFlags
-#define GetDOSEnvironment w16_GetDOSEnvironment
 #define GetWindowsDirectory w16_GetWindowsDirectory
 #define GetModuleFileName w16_GetModuleFileName
-#define WaitEvent w16_WaitEvent
-#define LocalAlloc w16_LocalAlloc
-#define LocalReAlloc w16_LocalReAlloc
-#define LocalFree w16_LocalFree
-#define LocalSize w16_LocalSize
 #define GlobalAlloc w16_GlobalAlloc
-#define GlobalReAlloc w16_GlobalReAlloc
 #define GlobalFree w16_GlobalFree
 #define GlobalLock w16_GlobalLock
 #define GlobalUnlock w16_GlobalUnlock
-#define GlobalSize w16_GlobalSize
-#define LockSegment w16_LockSegment
-#define UnlockSegment w16_UnlockSegment
 #define MakeProcInstance w16_MakeProcInstance
 #define FreeProcInstance w16_FreeProcInstance
 #define FindResource w16_FindResource
@@ -391,26 +280,14 @@ typedef struct {
 #define GetPrivateProfileInt w16_GetPrivateProfileInt
 #define WritePrivateProfileString w16_WritePrivateProfileString
 
-void FatalExit(int code);
-void FatalAppExit(UINT action, LPCSTR msg);
 DWORD GetVersion(void);
 DWORD GetWinFlags(void);
-LPSTR GetDOSEnvironment(void);
 UINT GetWindowsDirectory(LPSTR buf, UINT size);
 int GetModuleFileName(HINSTANCE inst, LPSTR buf, int size);
-BOOL WaitEvent(HANDLE task);
-HLOCAL LocalAlloc(UINT flags, UINT bytes);
-HLOCAL LocalReAlloc(HLOCAL mem, UINT bytes, UINT flags);
-HLOCAL LocalFree(HLOCAL mem);
-UINT LocalSize(HLOCAL mem);
 HGLOBAL GlobalAlloc(UINT flags, DWORD bytes);
-HGLOBAL GlobalReAlloc(HGLOBAL mem, DWORD bytes, UINT flags);
 HGLOBAL GlobalFree(HGLOBAL mem);
 void *GlobalLock(HGLOBAL mem);
 BOOL GlobalUnlock(HGLOBAL mem);
-DWORD GlobalSize(HGLOBAL mem);
-HANDLE LockSegment(UINT seg);
-void UnlockSegment(UINT seg);
 FARPROC MakeProcInstance(FARPROC proc, HINSTANCE inst);
 void FreeProcInstance(FARPROC proc);
 HRSRC FindResource(HINSTANCE inst, LPCSTR name, LPCSTR type);
@@ -447,13 +324,11 @@ UINT GetPaletteEntries(HPALETTE pal, UINT start, UINT count, PALETTEENTRY *out);
 UINT GetNearestPaletteIndex(HPALETTE pal, DWORD rgb);
 UINT GetSystemPaletteUse(HDC dc);
 UINT GetSystemPaletteEntries(HDC dc, UINT start, UINT count, PALETTEENTRY *out);
-/* bits: bottom-up rows of 8-bit pixels, each row padded to 4 bytes; info->bmiColors are palette
- * indices (DIB_PAL_COLORS) */
+/* bits: bottom-up 8-bit rows, each padded to 4 bytes. info->bmiColors are palette indices. */
 int SetDIBitsToDevice(HDC dc, int x, int y, int w, int h, int srcx, int srcy, UINT startscan,
                       UINT numscans, const void *bits, const void *info, UINT usage);
 
 #define MessageBox w16_MessageBox
-#define InitApp w16_InitApp
 #define PostQuitMessage w16_PostQuitMessage
 #define SetTimer w16_SetTimer
 #define KillTimer w16_KillTimer
@@ -502,7 +377,6 @@ int SetDIBitsToDevice(HDC dc, int x, int y, int w, int h, int srcx, int srcy, UI
 #define GetDesktopWindow w16_GetDesktopWindow
 
 int MessageBox(HWND owner, LPCSTR text, LPCSTR caption, UINT type);
-BOOL InitApp(HINSTANCE inst);
 void PostQuitMessage(int code);
 UINT SetTimer(HWND w, UINT id, UINT ms, TIMERPROC proc);
 BOOL KillTimer(HWND w, UINT id);
@@ -552,7 +426,6 @@ UINT RealizePalette(HDC dc);
 HWND GetDesktopWindow(void);
 
 #define IDC_ARROW MAKEINTRESOURCE(32512)
-#define IDI_APPLICATION MAKEINTRESOURCE(32512)
 
 /* MMSYSTEM */
 #define sndPlaySound w16_sndPlaySound
@@ -590,7 +463,6 @@ typedef struct {
 #define WMIX_RESOURCE 0x0002
 #define WMIX_MEMORY 0x0004
 #define WaveMixInit w16_WaveMixInit
-#define WaveMixConfigureInit w16_WaveMixConfigureInit
 #define WaveMixActivate w16_WaveMixActivate
 #define WaveMixOpenWave w16_WaveMixOpenWave
 #define WaveMixOpenChannel w16_WaveMixOpenChannel
@@ -601,7 +473,6 @@ typedef struct {
 #define WaveMixCloseSession w16_WaveMixCloseSession
 #define WaveMixPump w16_WaveMixPump
 HWAVEMIX WaveMixInit(void);
-HWAVEMIX WaveMixConfigureInit(void *config);
 UINT WaveMixActivate(HWAVEMIX mix, BOOL activate);
 LPMIXWAVE WaveMixOpenWave(HWAVEMIX mix, LPCSTR name, HINSTANCE inst, DWORD flags);
 UINT WaveMixOpenChannel(HWAVEMIX mix, int channel, DWORD flags);
@@ -617,13 +488,11 @@ void WaveMixPump(void);
 #define TIMER_INIT w16_TIMER_INIT
 #define TIMER_DONE w16_TIMER_DONE
 #define TIMER_GETMIN w16_TIMER_GETMIN
-#define TIMER_GETMAX w16_TIMER_GETMAX
 BOOL TIMER_EXIST(void);
-/* posts WM_TIMER (wParam 0) to w every ms milliseconds; resolution is the timer accuracy asked for */
+/* posts WM_TIMER (wParam 0) to w every ms milliseconds */
 BOOL TIMER_INIT(UINT ms, UINT resolution, HWND w);
 void TIMER_DONE(void);
 UINT TIMER_GETMIN(void);
-UINT TIMER_GETMAX(void);
 
 /* the Microsoft C run-time's rand(): the game's randomness depends on it */
 void ms_srand(unsigned seed);

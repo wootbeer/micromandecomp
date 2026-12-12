@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -29,19 +30,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** The first screen: the Descore asset picker (from Descent-GX). The game files are the player's
- *  own and do not come with the app: here the player picks their MicroMan zip, the files, or the
- *  folder they are in (or types the folder's path, on devices with no folder picker such as
- *  Android TV), and the MICRO1 files are copied into the app's storage with a progress bar. Once
- *  they are there the game starts straight away. Opened with EXTRA_PICK (the launcher icon's
- *  "Change game files" shortcut) it shows the picker even when the files are there. */
+/** First screen: asks for the player's own game files and copies them into the app, then starts
+ *  the game. Skipped once the files are there, unless opened with EXTRA_PICK (the launcher
+ *  shortcut "Change game files"). */
 public class SetupActivity extends Activity {
-    /** the files the game needs */
     static final String[] NEEDED = {
         "MICRO1.EXE", "MICRO1.IMG", "MICRO1.RMP", "MICRO1.PG1", "MICRO1.PG2",
         "MICRO1.M01", "MICRO1.M02", "MICRO1.M03", "MICRO1.M04", "MICRO1.WAV"
     };
-    /** also copied when found: the timer DLL, the text, saved games, the settings */
+    /** Copied too when found: the timer DLL, the text, saved games, settings. */
     static final String[] OPTIONAL = {"MICRO1.DLL", "MICRO1.TXT", "MICRO1.GSF", "MICRO1.INI"};
 
     static final String EXTRA_PICK = "pick";
@@ -62,7 +59,7 @@ public class SetupActivity extends Activity {
         return m;
     }
 
-    /** the name a file is kept under, or null if the game has no use for it */
+    /** The name a file is kept under, or null if the game doesn't use it. */
     static final Importer.Wanted WANTED = new Importer.Wanted() {
         public String keep(String path) {
             String n = path.replace('\\', '/');
@@ -74,13 +71,12 @@ public class SetupActivity extends Activity {
                 if (w.equals(n))
                     return w;
             if (n.endsWith(".SF2"))
-                return "soundfont.sf2";     /* played instead of the built-in OPL3 music */
+                return "soundfont.sf2";     /* used instead of the built-in OPL3 music */
             return null;
         }
     };
 
-    /** Gamepads: A (or Start) presses the button the d-pad is on, B goes back. Most Android
-     *  versions do this themselves; some handhelds' firmware does not. */
+    /** Gamepad A or Start clicks, B goes back. Some handhelds' firmware doesn't do this itself. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
@@ -118,7 +114,7 @@ public class SetupActivity extends Activity {
         }
         showPicker(null);
 
-        /* the zip or the files shared to the app (Share > MicroMan) */
+        /* files shared to the app (Share > MicroMan) */
         if (shared) {
             List<Uri> uris = new ArrayList<>();
             if (Intent.ACTION_SEND.equals(in.getAction())) {
@@ -138,8 +134,6 @@ public class SetupActivity extends Activity {
     }
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density); }
-
-    // --- The picker screen ---------------------------------------------------------------------
 
     void showPicker(String error) {
         busy = false;
@@ -161,12 +155,11 @@ public class SetupActivity extends Activity {
         info.setTextSize(16);
         info.setGravity(Gravity.CENTER);
         info.setPadding(0, pad / 2, 0, pad / 2);
-        info.setText("The game files are not part of this app: use your own copy of MicroMan "
+        info.setText("The game files don't come with this app. You need your own copy of MicroMan "
             + "(the Windows 3.1 game by Brian Goble).\n\n"
-            + "Choose its zip, or the MICRO1 files themselves (MICRO1.EXE, .IMG, .RMP, .PG1, .PG2, "
-            + ".M01 to .M04, .WAV), or the folder they are in: the folders under it and the zips "
-            + "in it are searched too. They are copied into the app, and this is only needed once."
-            + (m.isEmpty() ? "\n\nThe game files are already there: new ones replace them." : ""));
+            + "Choose its zip, the MICRO1 files, or the folder they are in. Subfolders and zips are "
+            + "searched too. This is only needed once."
+            + (m.isEmpty() ? "\n\nThe game files are already there. New ones replace them." : ""));
         box.addView(info);
 
         if (error != null) {
@@ -187,8 +180,7 @@ public class SetupActivity extends Activity {
         addButton(box, "Choose a folder", new View.OnClickListener() {
             public void onClick(View v) { openFolderPicker(); }
         });
-        /* always offered, in case the device's picker is missing or broken in a way that can't
-           be told (it opens, but only shows an error) */
+        /* always offered: some pickers open but only show an error */
         addButton(box, "Type a folder's path", new View.OnClickListener() {
             public void onClick(View v) { showTypedFolderDialog(); }
         });
@@ -201,7 +193,7 @@ public class SetupActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(box);
         setContentView(scroll);
-        /* a handheld (Retroid Pocket, Odin...) or a gamepad: the d-pad moves between the buttons */
+        /* so the d-pad works on handhelds and TVs */
         if (first != null)
             first.requestFocus();
     }
@@ -259,8 +251,6 @@ public class SetupActivity extends Activity {
         finish();
     }
 
-    // --- Pickers -------------------------------------------------------------------------------
-
     void openFilePicker() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -281,7 +271,6 @@ public class SetupActivity extends Activity {
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER);
         } catch (ActivityNotFoundException e) {
-            /* no system folder picker (Android TV): the path is typed instead */
             showTypedFolderDialog();
         }
     }
@@ -290,7 +279,7 @@ public class SetupActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null)
-            return;     /* cancelled: the picker screen stays, to try again */
+            return;     /* cancelled */
         if (request == PICK_FOLDER) {
             if (data.getData() != null) {
                 final Importer.Source root = Importer.Source.fromTree(data.getData());
@@ -319,10 +308,8 @@ public class SetupActivity extends Activity {
         });
     }
 
-    // --- A typed path, for devices with no folder picker (Android TV) --------------------------
-
-    /** Asks for a folder's path. Most places need "All files access"; the app's own folder on
-     *  the shared storage (where adb push can put files) needs nothing. */
+    /** For devices with no folder picker (Android TV). Most folders need "All files access",
+     *  but the app's own external folder doesn't. */
     void showTypedFolderDialog() {
         final File appDir = getExternalFilesDir(null);
         final EditText input = new EditText(this);
@@ -331,9 +318,9 @@ public class SetupActivity extends Activity {
         input.setText(Environment.getExternalStorageDirectory().getPath());
         input.setSelection(input.getText().length());
 
-        String msg = "Type the path of the folder your MicroMan files (or their zip) are in.\n\n"
-            + "Reading most folders needs \"All files access\" (the button below). Or copy the "
-            + "files with adb to the app's own folder and use that:\n"
+        String msg = "Type the path of the folder with your MicroMan files or zip.\n\n"
+            + "Most folders need \"All files access\" (button below). Or copy the files with adb "
+            + "to the app's own folder:\n"
             + (appDir != null ? appDir.getPath() : "(unavailable)");
 
         AlertDialog.Builder b = new AlertDialog.Builder(this);
@@ -345,7 +332,7 @@ public class SetupActivity extends Activity {
         b.setNegativeButton("Cancel", null);
         final AlertDialog dialog = b.create();
         dialog.show();
-        /* the listeners go on after show(), so the dialog stays open when the folder can't be read */
+        /* listeners set after show() so the dialog stays open on an error */
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 final File dir = new File(input.getText().toString().trim());
@@ -382,13 +369,12 @@ public class SetupActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
                 return;
             } catch (RuntimeException e) {
-                /* the general list instead */
+                /* try the general list */
             }
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
                 return;
-            } catch (RuntimeException e) {
-                /* below */
+            } catch (RuntimeException ignored) {
             }
             Toast.makeText(this, "Can't open the settings. Allow it with: adb shell appops set --uid "
                 + getPackageName() + " MANAGE_EXTERNAL_STORAGE allow", Toast.LENGTH_LONG).show();
@@ -396,8 +382,6 @@ public class SetupActivity extends Activity {
             requestPermissions(new String[] {"android.permission.READ_EXTERNAL_STORAGE"}, 3);
         }
     }
-
-    // --- The import ----------------------------------------------------------------------------
 
     interface Finder {
         void find(Importer.Job job);
@@ -437,8 +421,8 @@ public class SetupActivity extends Activity {
         }
         String text = error != null ? error : "";
         if (!m.isEmpty())
-            text += (text.isEmpty() ? "" : "\n\n") + "Still missing: " + android.text.TextUtils.join(", ", m)
-                + "\n\nChoose them too (a second pick adds to the first).";
+            text += (text.isEmpty() ? "" : "\n\n") + "Still missing: " + TextUtils.join(", ", m)
+                + "\n\nChoose them too. Files already copied are kept.";
         showPicker(text);
     }
 }

@@ -2,15 +2,11 @@
  * few C run-time routines whose exact behaviour the game depends on. */
 #include "w16_int.h"
 
-#include <ctype.h>
 #include <errno.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hostfs.h"
 #include "state.h"
-
-#define PATH_SEP HOST_SEP
 
 static char game_dir[1024] = ".";
 static char save_dir[1024] = ".";
@@ -40,9 +36,8 @@ int w16_find_file(const char *name, char *buf, size_t size)
     return find_in_dir(game_dir, base_name(name), buf, size);
 }
 
-/* The game's files are read from the game folder; what it writes (micro1.ini, micro1.gsf) lives in
- * the save folder, which is the game folder too unless the port was told otherwise. Paths the game
- * builds (C:\WINDOWS\..., the EXE's own folder) count by their file name only. */
+/* The game reads from the game folder and writes micro1.ini and micro1.gsf to the save folder.
+ * Paths the game builds (C:\WINDOWS\...) are matched by file name only. */
 static int is_save_file(const char *name)
 {
     const char *b = base_name(name);
@@ -59,26 +54,17 @@ static void resolve(const char *name, int writing, char *buf, size_t size)
         /* an old save next to the game files is still read */
         if (!writing && find_in_dir(game_dir, b, buf, size))
             return;
-        snprintf(buf, size, "%s%c%s", save_dir, PATH_SEP, b);
+        snprintf(buf, size, "%s%c%s", save_dir, HOST_SEP, b);
         return;
     }
     if (!find_in_dir(game_dir, b, buf, size))
-        snprintf(buf, size, "%s%c%s", game_dir, PATH_SEP, b);
-}
-
-FILE *w16_fopen_game(const char *name, const char *mode)
-{
-    char path[1100];
-    resolve(name, mode[0] != 'r', path, sizeof path);
-    return hostfs_fopen(path, mode);
+        snprintf(buf, size, "%s%c%s", game_dir, HOST_SEP, b);
 }
 
 /* --- the arena --------------------------------------------------------------------------------
- * Everything the game allocates (its memory blocks, and the DCs and palettes it makes) comes from one
- * region, laid out the same way whenever the game does the same things. A save state is then a copy
- * of the region's used part: put back, every pointer the game holds into it is right again. Blocks
- * have a header (their size and their neighbour's); the free ones are found first-fit and merged
- * with free neighbours, and the region ends at the last used block. */
+ * Everything the game allocates (memory blocks, DCs, palettes) comes from one fixed region, so a
+ * save state is just a copy of its used part and the game's pointers stay valid. First-fit blocks,
+ * merged with free neighbours. The region ends at the last used block. */
 
 #define ARENA_CAP ((size_t)96 << 20)
 #define ARENA_ALIGN 16
@@ -132,8 +118,7 @@ void *w16_alloc(size_t bytes)
         plat_fatal("out of game memory (%u MB)", (unsigned)(ARENA_CAP >> 20));
     ArenaHdr *h = hdr_at(arena_top);
     h->size = (uint32_t)need;
-    h->prev = (uint32_t)(arena_top ? 0 : 0);
-    /* the block before the end is the last one: find its size */
+    h->prev = 0;
     if (arena_top) {
         size_t last = 0;
         for (size_t off = 0; off < arena_top; off += hdr_at(off)->size)
@@ -176,72 +161,26 @@ void w16_free(void *p)
         arena_top = off;
 }
 
-void *w16_realloc(void *p, size_t bytes)
-{
-    if (!p)
-        return w16_alloc(bytes);
-    ArenaHdr *h = (ArenaHdr *)p - 1;
-    size_t have = h->size - sizeof *h;
-    if (bytes <= have)
-        return p;
-    void *q = w16_alloc(bytes);
-    memcpy(q, p, have);
-    w16_free(p);
-    return q;
-}
-
-int w16_in_arena(const void *p)
-{
-    return arena && (const unsigned char *)p >= arena && (const unsigned char *)p < arena + ARENA_CAP;
-}
-
 size_t w16_arena_used(void) { return arena_top; }
 size_t w16_arena_peak(void) { return arena_peak; }
 const void *w16_arena_bytes(void) { arena_init(); return arena; }
 
-void w16_arena_restore(const void *bytes, size_t used)
-{
-    arena_init();
-    memcpy(arena, bytes, used);
-    arena_top = used;
-}
-
 /* --- memory ----------------------------------------------------------------------------------- */
 
-static W16Mem *mem_new(enum w16_kind kind, size_t bytes, int zero)
-{
-    W16Mem *m = w16_alloc(sizeof *m);
-    m->obj.kind = kind;
-    m->size = bytes;
-    /* always zeroed: the original's memory was whatever Windows left there, and nothing relies on
-     * that being anything in particular */
-    (void)zero;
-    m->data = w16_alloc(bytes);
-    return m;
-}
+typedef struct {
+    struct w16_object obj;
+    int locks;
+    unsigned char *data;
+} W16Mem;
 
-static void *mem_resize(W16Mem *m, size_t bytes)
-{
-    unsigned char *p = w16_realloc(m->data, bytes);
-    if (bytes > m->size)
-        memset(p + m->size, 0, bytes - m->size);
-    m->data = p;
-    m->size = bytes;
-    return p;
-}
-
+/* Always zeroed. The original got whatever Windows left there, and nothing relies on it. */
 HGLOBAL GlobalAlloc(UINT flags, DWORD bytes)
 {
-    return (HGLOBAL)mem_new(K_GLOBAL, bytes, flags & GMEM_ZEROINIT);
-}
-
-HGLOBAL GlobalReAlloc(HGLOBAL h, DWORD bytes, UINT flags)
-{
     (void)flags;
-    W16Mem *m = (W16Mem *)h;
-    if (!m || m->obj.kind != K_GLOBAL || !mem_resize(m, bytes))
-        return NULL;
-    return h;
+    W16Mem *m = w16_alloc(sizeof *m);
+    m->obj.kind = K_GLOBAL;
+    m->data = w16_alloc(bytes);
+    return (HGLOBAL)m;
 }
 
 HGLOBAL GlobalFree(HGLOBAL h)
@@ -267,50 +206,12 @@ void *GlobalLock(HGLOBAL h)
 BOOL GlobalUnlock(HGLOBAL h)
 {
     W16Mem *m = (W16Mem *)h;
-    if (m && m->obj.kind == K_GLOBAL && m->locks > 0)
+    if (!m || m->obj.kind != K_GLOBAL)
+        return FALSE;
+    if (m->locks > 0)
         m->locks--;
-    return m && m->locks > 0;
+    return m->locks > 0;
 }
-
-DWORD GlobalSize(HGLOBAL h)
-{
-    W16Mem *m = (W16Mem *)h;
-    return m && m->obj.kind == K_GLOBAL ? (DWORD)m->size : 0;
-}
-
-HLOCAL LocalAlloc(UINT flags, UINT bytes)
-{
-    return (HLOCAL)mem_new(K_LOCAL, bytes, flags & LMEM_ZEROINIT);
-}
-
-HLOCAL LocalReAlloc(HLOCAL h, UINT bytes, UINT flags)
-{
-    (void)flags;
-    W16Mem *m = (W16Mem *)h;
-    if (!m || m->obj.kind != K_LOCAL || !mem_resize(m, bytes))
-        return NULL;
-    return h;
-}
-
-HLOCAL LocalFree(HLOCAL h)
-{
-    W16Mem *m = (W16Mem *)h;
-    if (m && m->obj.kind == K_LOCAL) {
-        w16_free(m->data);
-        m->obj.kind = K_NONE;
-        w16_free(m);
-    }
-    return NULL;
-}
-
-UINT LocalSize(HLOCAL h)
-{
-    W16Mem *m = (W16Mem *)h;
-    return m && m->obj.kind == K_LOCAL ? (UINT)m->size : 0;
-}
-
-HANDLE LockSegment(UINT seg) { (void)seg; return NULL; }
-void UnlockSegment(UINT seg) { (void)seg; }
 
 /* --- files ------------------------------------------------------------------------------------ */
 
@@ -385,7 +286,7 @@ UINT _lwrite(HFILE h, const void *buf, UINT bytes)
     if (!f)
         return (UINT)HFILE_ERROR;
     if (bytes == 0)
-        return 0;               /* on DOS a write of 0 bytes truncates; the game does not do it */
+        return 0;               /* on DOS this truncates; the game never does it */
     return (UINT)fwrite(buf, 1, bytes, f);
 }
 
@@ -430,7 +331,7 @@ static IniFile *ini_load(const char *file)
         fseek(fp, 0, SEEK_END);
         long n = ftell(fp);
         fseek(fp, 0, SEEK_SET);
-        f->text = malloc(n + 1);
+        f->text = n >= 0 ? malloc((size_t)n + 1) : NULL;
         if (f->text) {
             n = (long)fread(f->text, 1, n, fp);
             f->text[n] = 0;
@@ -442,8 +343,8 @@ static IniFile *ini_load(const char *file)
     return f;
 }
 
-/* finds section/key: returns the start of the value (and its end in *end), or NULL. With key NULL
- * returns the line after the section header. */
+/* Returns the start of section/key's value (its end in *end), or NULL. *sec_end is where a new
+ * key would go in the section, or NULL if there is no such section. */
 static char *ini_find(char *t, const char *section, const char *key, char **end, char **sec_end)
 {
     char *p = t;
@@ -465,10 +366,8 @@ static char *ini_find(char *t, const char *section, const char *key, char **end,
                 strncasecmp(line + 1, section, close - line - 1) == 0) {
                 in = 1;
                 *sec_end = next;
-                if (!key)
-                    return next;
             }
-        } else if (in && key) {
+        } else if (in) {
             char *eq = strchr(line, '=');
             if (eq && (!nl || eq < nl)) {
                 char *k = eq;
@@ -643,9 +542,6 @@ const W16Res *w16_resource(const char *type, const char *name)
     return NULL;
 }
 
-int w16_resource_count(void) { return nres; }
-const W16Res *w16_resource_at(int i) { return &res[i]; }
-
 /* a resource name: a string, or MAKEINTRESOURCE(n) */
 static void res_key(LPCSTR s, char *buf, size_t size)
 {
@@ -680,17 +576,12 @@ BOOL FreeResource(HGLOBAL r) { (void)r; return FALSE; }
 
 /* --- the rest of KERNEL ----------------------------------------------------------------------- */
 
-void FatalExit(int code) { plat_fatal("FatalExit(%d)", code); }
-void FatalAppExit(UINT action, LPCSTR msg) { (void)action; plat_fatal("%s", msg); }
 DWORD GetVersion(void) { return 0x0a03; }          /* Windows 3.10 (MS-DOS 0 in the high word) */
 DWORD GetWinFlags(void) { return WF_PMODE | WF_ENHANCED | WF_CPU486 | WF_80x87; }
-LPSTR GetDOSEnvironment(void) { static char env[] = "\0"; return env; }
-BOOL WaitEvent(HANDLE task) { (void)task; return TRUE; }
 
-/* The game is given DOS paths, as on Windows 3.1, not the host's: it cuts MICRO1.EXE's path at
- * the first '.' to name MICRO1.INI, and splits both paths into 128-byte buffers, so a folder with a
- * '.' in its name (./gamefiles, ~/my.games) or a long one would break it. Every file the game opens
- * is found by its name alone (resolve()), so the folders here never matter. */
+/* Fixed DOS paths, not the host's. The game cuts MICRO1.EXE's path at the first '.' to name
+ * MICRO1.INI and copies paths into 128-byte buffers, so a real folder could break it. Files are
+ * found by name alone (resolve()), so these folders never matter. */
 UINT GetWindowsDirectory(LPSTR buf, UINT size)
 {
     snprintf(buf, size, "C:\\WINDOWS");
@@ -745,11 +636,12 @@ void w16_kernel_state_load(StateIn *in)
     if (in->bad || in->dry)
         return;
     ms_seed = seed;
-    w16_arena_restore(bytes, (size_t)top);
+    arena_init();
+    memcpy(arena, bytes, (size_t)top);
+    arena_top = (size_t)top;
 }
 
-/* where a state's pointers may point besides the arena and the program: the EXE and its resource
- * table */
+/* where a state's pointers may point besides the arena and the program */
 int w16_kernel_object_range(int i, const void **base, size_t *size)
 {
     switch (i) {

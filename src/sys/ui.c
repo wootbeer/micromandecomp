@@ -1,6 +1,6 @@
-/* ui.c: the game's menu bar, dialogs and message boxes, drawn by the port in the style of
- * Windows 3.1 from the EXE's own MENU and DIALOG resources, and driven by keyboard, mouse or
- * gamepad. The game's dialog procedures get the messages Windows would send them. */
+/* ui.c: the game's menu bar, dialogs and message boxes in Windows 3.1 style, built from the EXE's
+ * MENU and DIALOG resources, plus the port's settings panel. The game's dialog procedures get the
+ * messages Windows would send them. */
 #include "ui.h"
 #include "font8x16.h"
 #include "w16_int.h"
@@ -39,7 +39,6 @@ static void blend(int x, int y, int w, int h, uint32_t c)
             unsigned da = d >> 24;
             unsigned na = a + da * (255 - a) / 255;
             cv[j * UI_W + i] = na << 24 | (d & 0xffffff);
-            (void)na;
         }
 }
 
@@ -81,8 +80,8 @@ static int glyph_of(unsigned char ch)
     return ch - 32;
 }
 
-/* The font is proportional, like Windows' System font: each glyph of the 8x16 font is drawn from
- * its first lit column and advances by its lit width plus one. */
+/* Proportional like Windows' System font: each 8x16 glyph starts at its first lit column and
+ * advances by its lit width plus one. */
 static signed char glyph_left[95], glyph_adv[95];
 
 static void font_init(void)
@@ -201,6 +200,17 @@ static void text_box(int x, int y, int w, int h, const char *s, int align, uint3
     }
 }
 
+/* a window with a shadow and a caption bar */
+static void window_box(int x, int y, int w, int h, const char *caption)
+{
+    fill(x + 4, y + 4, w, h, 0x80000000u);
+    fill(x, y, w, h, C_WHITE);
+    frame(x, y, w, h, C_BLACK);
+    fill(x + 1, y + 1, w - 2, 19, C_CAPTION);
+    fill(x + 1, y + 20, w - 2, 1, C_BLACK);
+    text(x + (w - text_width(caption)) / 2, y + 3, caption, C_CAPTION_TEXT);
+}
+
 /* --- menus ------------------------------------------------------------------------------------ */
 
 static void settings_show(void);
@@ -219,6 +229,15 @@ typedef struct {
     MenuItem *bar;
     int nbar;
 } W16Menu;
+
+/* a resource name or MAKEINTRESOURCE number as w16_resource wants it ("#12") */
+static void res_key(LPCSTR name, char *key, size_t size)
+{
+    if ((uintptr_t)name < 0x10000)
+        snprintf(key, size, "#%u", (unsigned)(uintptr_t)name);
+    else
+        snprintf(key, size, "%s", name);
+}
 
 static int parse_menu(const uint8_t *b, size_t size, size_t *p, MenuItem **out)
 {
@@ -250,14 +269,13 @@ static int parse_menu(const uint8_t *b, size_t size, size_t *p, MenuItem **out)
 
 static W16Menu *the_menu;
 
-#define ID_PORT_SETTINGS 0x7F01   /* the port's own menu items: not commands the game knows */
+#define ID_PORT_SETTINGS 0x7F01   /* the port's own menu items, not game commands */
 #define ID_QUICK_SAVE 0x7F02
 #define ID_QUICK_LOAD 0x7F03
 #define ID_LOAD_AUTOSAVE 0x7F04
 #define ID_ABOUT_PORT 0x7F05
 
-/* The port's own menu, before Help: the save states, Port Settings and About. The game's menus
- * stay as the original has them. */
+/* adds the port's own menu (save states, settings, about) before Help */
 static void menu_add_port(W16Menu *m)
 {
     static const struct { int id; const char *text; } add[] = {
@@ -287,10 +305,7 @@ static void menu_add_port(W16Menu *m)
 HMENU ui_load_menu(LPCSTR name)
 {
     char key[64];
-    if ((uintptr_t)name < 0x10000)
-        snprintf(key, sizeof key, "#%u", (unsigned)(uintptr_t)name);
-    else
-        snprintf(key, sizeof key, "%s", name);
+    res_key(name, key, sizeof key);
     const W16Res *r = w16_resource("MENU", key);
     if (!r)
         return NULL;
@@ -319,10 +334,15 @@ static MenuItem *menu_find(MenuItem *items, int n, int id)
     return NULL;
 }
 
-BOOL CheckMenuItem(HMENU h, UINT id, UINT flags)
+static MenuItem *menu_item(HMENU h, UINT id)
 {
     W16Menu *m = (W16Menu *)h;
-    MenuItem *it = m && m->obj.kind == K_MENU ? menu_find(m->bar, m->nbar, (int)id) : NULL;
+    return m && m->obj.kind == K_MENU ? menu_find(m->bar, m->nbar, (int)id) : NULL;
+}
+
+BOOL CheckMenuItem(HMENU h, UINT id, UINT flags)
+{
+    MenuItem *it = menu_item(h, id);
     if (!it)
         return (BOOL)-1;
     int old = it->flags & MF_CHECKED;
@@ -332,8 +352,7 @@ BOOL CheckMenuItem(HMENU h, UINT id, UINT flags)
 
 BOOL EnableMenuItem(HMENU h, UINT id, UINT flags)
 {
-    W16Menu *m = (W16Menu *)h;
-    MenuItem *it = m && m->obj.kind == K_MENU ? menu_find(m->bar, m->nbar, (int)id) : NULL;
+    MenuItem *it = menu_item(h, id);
     if (!it)
         return (BOOL)-1;
     int old = it->flags & (MF_GRAYED | MF_DISABLED);
@@ -357,8 +376,7 @@ static void menu_close(int send)
 
 void ui_open_menu(void)
 {
-    /* not while the game is starting or in one of its dialogs: Windows disables the window under a
-     * modal dialog, and the game's commands would run on a game that is not there yet */
+    /* not during a game dialog (Windows disables the window under it) or before the game is ready */
     if (!the_menu || menu_open || ui_modal() || !w16_game_ready())
         return;
     HWND w = (HWND)w16_main_window();
@@ -389,7 +407,7 @@ static void menu_choose(void)
         return;
     int id = pop->sub[menu_sel].id;
     if (id == ID_PORT_SETTINGS || id == ID_ABOUT_PORT) {
-        menu_close(0);                  /* the game stays paused as if the menu were open */
+        menu_close(0);                  /* no WM_MENUSELECT end: the game stays paused */
         settings_show();
         if (id == ID_ABOUT_PORT)
             settings_about();
@@ -758,10 +776,7 @@ int DialogBox(HINSTANCE inst, LPCSTR name, HWND owner, DLGPROC proc)
     (void)inst;
     (void)owner;
     char key[64];
-    if ((uintptr_t)name < 0x10000)
-        snprintf(key, sizeof key, "#%u", (unsigned)(uintptr_t)name);
-    else
-        snprintf(key, sizeof key, "%s", name);
+    res_key(name, key, sizeof key);
     const W16Res *r = w16_resource("DIALOG", key);
     if (!r) {
         plat_log("dialog %s not found", key);
@@ -848,9 +863,8 @@ LRESULT ui_dialog_message(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     if (c) {
         switch (msg) {
-        case EM_LIMITTEXT: c->limit = wp ? (int)wp : 255; return 0;
-        case BM_SETCHECK: c->checked = wp != 0; return 0;
-        case WM_SETFOCUS: break;
+        case EM_LIMITTEXT: c->limit = wp ? (int)wp : 255; break;
+        case BM_SETCHECK: c->checked = wp != 0; break;
         }
         return 0;
     }
@@ -958,12 +972,7 @@ static void dialog_draw(Dialog *d, int top)
 {
     if (top)
         blend(0, 0, UI_W, UI_H, C_DIM);
-    fill(d->x + 4, d->y + 4, d->w, d->h, 0x80000000u);
-    fill(d->x, d->y, d->w, d->h, C_WHITE);
-    frame(d->x, d->y, d->w, d->h, C_BLACK);
-    fill(d->x + 1, d->y + 1, d->w - 2, 19, C_CAPTION);
-    fill(d->x + 1, d->y + 20, d->w - 2, 1, C_BLACK);
-    text(d->x + (d->w - text_width(d->caption)) / 2, d->y + 3, d->caption, C_CAPTION_TEXT);
+    window_box(d->x, d->y, d->w, d->h, d->caption);
     for (int i = 0; i < d->nctl; i++) {
         Control *c = &d->ctl[i];
         int fx = i == d->focus;
@@ -1106,7 +1115,7 @@ int ui_message_box(LPCSTR txt, LPCSTR caption, UINT type)
     plat_log("message box: %s: %s", m.caption, m.text);
     while (!m.result && !w16_close_wanted())
         w16_pump_once();
-    if (!m.result)                      /* the window was closed: the last button (Cancel, No, OK) */
+    if (!m.result)                      /* the window was closed: use the last button (Cancel, No or OK) */
         m.result = m.buttons[m.nbuttons - 1];
     mbox = prev;
     return m.result;
@@ -1155,12 +1164,7 @@ static void mbox_draw(void)
     int x, y, w, h;
     mbox_rect(&x, &y, &w, &h);
     blend(0, 0, UI_W, UI_H, C_DIM);
-    fill(x + 4, y + 4, w, h, 0x80000000u);
-    fill(x, y, w, h, C_WHITE);
-    frame(x, y, w, h, C_BLACK);
-    fill(x + 1, y + 1, w - 2, 19, C_CAPTION);
-    fill(x + 1, y + 20, w - 2, 1, C_BLACK);
-    text(x + (w - text_width(mbox->caption)) / 2, y + 3, mbox->caption, C_CAPTION_TEXT);
+    window_box(x, y, w, h, mbox->caption);
     text_box(x + 24, y + 22 + 16, w - 48, h - 90, mbox->text, 1, C_BLACK);
     for (int i = 0; i < mbox->nbuttons; i++) {
         int bx, by;
@@ -1175,7 +1179,7 @@ static void mbox_draw(void)
     }
 }
 
-/* --- the status line DrawText leaves (the speed test) ------------------------------------------- */
+/* --- a short status message at the bottom (DrawText's speed test, save states) ----------------- */
 
 static char status[128];
 static uint32_t status_until;
@@ -1188,14 +1192,11 @@ void ui_status_text(LPCSTR s)
 
 /* --- the port's settings panel ------------------------------------------------------------------ */
 
-/* Pages of settings (Tab, or RB and LB, or a click on a page's name to change page); up and down pick
- * a row (the last is Done), left and right change it. A key or button row has two: left and right
- * pick one, Enter (or A) waits for the key or button to put there, Backspace clears it. Changes apply
- * at once and are saved when the panel closes. The game is paused meanwhile, as it is while its menu
- * is open. */
+/* Tab, LB/RB or a click change page; up and down pick a row (the last is Done). Changes apply at
+ * once and are saved when the panel closes. The game is paused while it is open. */
 static int settings_up, settings_page, settings_sel, settings_slot, settings_pressed = -1;
 
-/* the pages: the platform's, then About (drawn here: who made the port, the link) */
+/* the platform's pages, then About (drawn here) */
 #define ABOUT_PAGE plat_page_count()
 #define PAGE_COUNT_ALL (plat_page_count() + 1)
 #define ABOUT_URL "https://github.com/wootbeer"
@@ -1216,11 +1217,11 @@ static const char *const about_lines[] = {
 #define SET_TOP 57              /* the first row, below the caption and the page names */
 #define SET_VX 200              /* where the values start */
 
-/* the rows of the page: their numbers in rows[], how many */
+/* fills rows[] with the page's setting numbers and returns how many; About has one row, the link */
 static int page_rows(int page, int *rows, int max)
 {
     int n = 0;
-    if (page == ABOUT_PAGE) {           /* one row: the link */
+    if (page == ABOUT_PAGE) {
         if (max > 0)
             rows[n++] = -1;
         return n;
@@ -1271,7 +1272,7 @@ void ui_open_settings(void)
         return;
     HWND w = (HWND)w16_main_window();
     if (w)
-        SendMessage(w, WM_MENUSELECT, 0, MAKELONG(0x10, 0));    /* pauses the game */
+        SendMessage(w, WM_MENUSELECT, 0, MAKELONG(0x10, 0));    /* the game pauses on this */
     settings_show();
 }
 
@@ -1379,12 +1380,11 @@ static void tab_rect(int i, int *tx, int *ty, int *tw, int *th)
 }
 
 /* a key or button row's two boxes */
-static void slot_rect(int x, int w, int ry, int slot, int *sx, int *sw)
+static void slot_rect(int x, int w, int slot, int *sx, int *sw)
 {
     int vx = x + SET_VX, vw = x + w - 12 - vx;
     *sw = (vw - 6) / 2;
     *sx = vx + slot * (*sw + 6);
-    (void)ry;
 }
 
 static int settings_mouse(int mx, int my, int down)
@@ -1406,7 +1406,7 @@ static int settings_mouse(int mx, int my, int down)
         return 1;
     }
     if (mx < x || mx >= x + w || my < y || my >= y + h) {
-        settings_close();               /* a click outside, as with the menu */
+        settings_close();               /* a click outside closes it, like the menu */
         return 1;
     }
     if (settings_page == ABOUT_PAGE) {
@@ -1434,7 +1434,7 @@ static int settings_mouse(int mx, int my, int down)
         if (plat_setting_slots(row)) {
             for (int k = 0; k < plat_setting_slots(row); k++) {
                 int sx, sw;
-                slot_rect(x, w, 0, k, &sx, &sw);
+                slot_rect(x, w, k, &sx, &sw);
                 if (mx >= sx && mx < sx + sw) {
                     settings_slot = k;
                     plat_setting_bind(row, k);
@@ -1452,13 +1452,7 @@ static void settings_draw(void)
     int x, y, w, h;
     settings_rect(&x, &y, &w, &h);
     blend(0, 0, UI_W, UI_H, C_DIM);
-    fill(x + 4, y + 4, w, h, 0x80000000u);
-    fill(x, y, w, h, C_WHITE);
-    frame(x, y, w, h, C_BLACK);
-    fill(x + 1, y + 1, w - 2, 19, C_CAPTION);
-    fill(x + 1, y + 20, w - 2, 1, C_BLACK);
-    const char *cap = "Port Settings";
-    text(x + (w - text_width(cap)) / 2, y + 3, cap, C_CAPTION_TEXT);
+    window_box(x, y, w, h, "Port Settings");
 
     /* the pages */
     for (int i = 0; i < PAGE_COUNT_ALL; i++) {
@@ -1490,7 +1484,6 @@ static void settings_draw(void)
         fill(lx, ly, lw, lh, sel ? C_HILITE : C_WHITE);
         frame(lx, ly, lw, lh, sel ? C_BLACK : C_SHADOW);
         text(lx + 12, ly + (lh - 16) / 2, ABOUT_URL, sel ? C_WHITE : C_HILITE);
-        n = 1;
     }
     for (int r = 0; r < n && settings_page != ABOUT_PAGE; r++) {
         int i = rows[r];
@@ -1506,7 +1499,7 @@ static void settings_draw(void)
         if (slots) {
             for (int k = 0; k < slots; k++) {
                 int sx, sw;
-                slot_rect(x, w, ry, k, &sx, &sw);
+                slot_rect(x, w, k, &sx, &sw);
                 int here = sel && k == settings_slot, waiting = plat_setting_capturing(i) == k;
                 fill(sx, ry + 1, sw, SET_ROW - 4, waiting ? C_CAPTION : here ? C_HILITE : C_WHITE);
                 frame(sx, ry + 1, sw, SET_ROW - 4, here ? C_BLACK : C_SHADOW);
@@ -1535,7 +1528,7 @@ static void settings_draw(void)
         }
     }
 
-    /* what the keys do here */
+    /* a hint for the selected row */
     int bx, by, bw, bh;
     settings_done_rect(&bx, &by, &bw, &bh);
     int row = settings_sel < n ? rows[settings_sel] : -1;

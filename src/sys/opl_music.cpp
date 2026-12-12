@@ -45,6 +45,4 @@ void opl_render(OplMusic *m, short *out, unsigned frames)
 
 int opl_at_end(const OplMusic *m) { return !m->song || m->player.atEnd(); }
 
-void opl_set_gain(OplMusic *m, double gain) { m->player.setGain(gain); }
-
 }

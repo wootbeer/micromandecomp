@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Writes src/game/state_vars.c: the game's global variables (from src/game/data.c) that a save state
-keeps, so that a state can be put back by copying them.
+"""Writes src/game/state_vars.c: the globals from src/game/data.c that a save state keeps.
 
   gen_state_vars.py           write it
   gen_state_vars.py --check   fail if it is out of date (CI)
 
-Left out: the settings kept in micro1.ini (a state doesn't change the player's settings), the
-Windows objects made once at start (instance, windows, sounds, paths), the saved games' image (the
-game's own saves are not turned back by a state), and what only says what the window is doing.
+Left out: ini settings, things set up once at start, the saved games, and window state.
 """
 import os
 import re

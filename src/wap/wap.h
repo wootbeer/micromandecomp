@@ -24,8 +24,7 @@ typedef int (*SPRITEPROC)(WAPSPRITE *spr);
 
 /* an image: a set of frames (0x1C bytes at WAP+0x104 + (n-1)*0x1C) */
 typedef struct {
-    int16_t slot;                       /* 00 its own slot index, 0-based (images[slot]); -1: empty
-                                           (header comment "0: none" is wrong) */
+    int16_t slot;                       /* 00 its own slot index, 0-based (images[slot]); -1: empty */
     uint16_t frame_count;               /* 02 number of frames */
     int16_t width;                      /* 04 frame width in pixels */
     int16_t height;                     /* 06 frame height in pixels */
@@ -85,66 +84,52 @@ typedef struct {
 } WAPTILE;
 
 /* an object of a room (0x66 bytes, from MICRO1.RMP): what a sprite is made from, and where its
- * state is kept while the room is not shown */
+ * state is kept while the room is not shown. "-> sprite x" is the field WAP_SpawnObject copies it
+ * to; WAP_StoreObject copies it back ("<-": written back only). */
 #pragma pack(push, 1)
 typedef struct {
-    int16_t f00;                        /* 00 passed as WAP_AddSprite's 3rd argument (-> sprite
-                                           x), which nothing reads */
-    int16_t x;                          /* 02 <-> sprite y: x (centre) */
-    int16_t y;                          /* 04 <-> sprite image: y (centre) */
-    int16_t image;                      /* 06 <-> sprite height: image, 1-based */
-    int16_t frame;                      /* 08 <-> sprite f0e: frame, 1-based */
-    int16_t width;                      /* 0A <-> sprite wait: width (halved to find the left) */
-    int16_t height;                     /* 0C <-> sprite f12: height */
-    int16_t f0e;                        /* 0E <-> sprite f14: unused (0 in every object of
-                                           MICRO1.RMP, only ever copied) */
-    int16_t wait;                       /* 10 <-> sprite draw_flags: frames before its behaviour runs
-                                           again */
-    int16_t f12;                        /* 12 <-> sprite f1a: unused (0 in every object of
-                                           MICRO1.RMP, only ever copied) */
-    int16_t sprite_flags;               /* 14 <-> sprite f1c: flags (1 remove, 0x10 can't be hurt,
-                                           0x40 platform, 0x80 reflects shots ...) */
-    int16_t draw_flags;                 /* 16 <-> sprite f1e: draw flags (1 uncompressed, 2 vflip,
-                                           4 hflip, 0x20 hidden ...) */
-    int16_t f18;                        /* 18 <-> sprite f22: per-behaviour parameter */
-    int16_t f1a;                        /* 1A <-> sprite f24: per-behaviour parameter */
-    int16_t f1c;                        /* 1C <-> sprite f26: per-behaviour parameter (patrol left
-                                           in several) */
-    int16_t f1e;                        /* 1E <-> sprite score: per-behaviour parameter (patrol right
-                                           in several) */
-    int16_t f20;                        /* 20 <-> sprite points: per-behaviour counter/parameter */
-    int16_t f22;                        /* 22 <-> sprite energy: per-behaviour counter/parameter */
-    int16_t f24;                        /* 24 <-> sprite f2e: per-behaviour (table index) */
-    int16_t f26;                        /* 26 <-> sprite f30: per-behaviour */
-    int16_t score;                      /* 28 <-> sprite proc (low word; zero-extended on spawn):
-                                           score */
-    int16_t points;                     /* 2A <-> sprite f4e: points given to the shooter's owner
-                                           when killed */
-    int16_t energy;                     /* 2C <-> sprite type: energy / health */
-    int16_t f2e;                        /* 2E <-> sprite f56 (direction in shots; per-behaviour);
-                                           could follow the WAPSPRITE name */
-    int16_t f30;                        /* 30 <-> sprite f58 (dx in some behaviours) */
-    int16_t f32;                        /* 32 <-> sprite f5a (dy in some behaviours) */
-    int16_t f34;                        /* 34 <-> sprite f5c (facing in some behaviours) */
-    int16_t f36;                        /* 36 <-> sprite f5e (gun offset x in some behaviours) */
-    int16_t f38;                        /* 38 <-> sprite f60 (gun offset y in some behaviours) */
-    int16_t f3a;                        /* 3A <-> sprite f62 (never read) */
-    int16_t damage;                     /* 3C <-> sprite f64: damage it does on touch */
-    int16_t box_left;                   /* 3E <-> sprite fc2: hit box left, relative to the image's
-                                           top-left; box_left..f44 is a RECT */
-    int16_t box_top;                    /* 40 <-> sprite fc4: hit box top */
-    int16_t box_right;                  /* 42 <-> sprite fc6: hit box right */
-    int16_t box_bottom;                 /* 44 <-> sprite fc8: hit box bottom */
-    int16_t f46;                        /* 46 <- sprite f6a (written back only; touch state?) */
-    int16_t state;                      /* 48 <- sprite f70: behaviour/movement state (written back
-                                           only) */
-    uint32_t proc;                      /* 4A <- sprite fa2: its behaviour then (a far code
-                                           pointer; written back, never read) */
+    int16_t f00;                        /* 00 -> sprite tag (WAP_AddSprite's 3rd argument) */
+    int16_t x;                          /* 02 -> sprite x (centre) */
+    int16_t y;                          /* 04 -> sprite y (centre) */
+    int16_t image;                      /* 06 -> sprite image, 1-based */
+    int16_t frame;                      /* 08 -> sprite frame, 1-based */
+    int16_t width;                      /* 0A -> sprite width */
+    int16_t height;                     /* 0C -> sprite height */
+    int16_t f0e;                        /* 0E -> sprite f14 (0 in every object of MICRO1.RMP) */
+    int16_t wait;                       /* 10 -> sprite wait */
+    int16_t f12;                        /* 12 -> sprite f1a (0 in every object of MICRO1.RMP) */
+    int16_t sprite_flags;               /* 14 -> sprite flags */
+    int16_t draw_flags;                 /* 16 -> sprite draw_flags */
+    int16_t f18;                        /* 18 -> sprite f22: per-behaviour parameter */
+    int16_t f1a;                        /* 1A -> sprite f24: per-behaviour parameter */
+    int16_t f1c;                        /* 1C -> sprite f26: per-behaviour parameter */
+    int16_t f1e;                        /* 1E -> sprite f28: per-behaviour parameter */
+    int16_t f20;                        /* 20 -> sprite f2a: per-behaviour parameter */
+    int16_t f22;                        /* 22 -> sprite f2c: per-behaviour parameter */
+    int16_t f24;                        /* 24 -> sprite step */
+    int16_t f26;                        /* 26 -> sprite step2 */
+    int16_t score;                      /* 28 -> sprite score (zero-extended) */
+    int16_t points;                     /* 2A -> sprite points */
+    int16_t energy;                     /* 2C -> sprite energy */
+    int16_t f2e;                        /* 2E -> sprite dir */
+    int16_t f30;                        /* 30 -> sprite f58 */
+    int16_t f32;                        /* 32 -> sprite f5a */
+    int16_t f34;                        /* 34 -> sprite facing */
+    int16_t f36;                        /* 36 -> sprite gun_x */
+    int16_t f38;                        /* 38 -> sprite gun_y */
+    int16_t f3a;                        /* 3A -> sprite f62 (never read) */
+    int16_t damage;                     /* 3C -> sprite damage */
+    int16_t box_left;                   /* 3E -> sprite box_left; box_left..box_bottom is a RECT */
+    int16_t box_top;                    /* 40 -> sprite box_top */
+    int16_t box_right;                  /* 42 -> sprite box_right */
+    int16_t box_bottom;                 /* 44 -> sprite box_bottom */
+    int16_t f46;                        /* 46 <- sprite hit_state */
+    int16_t state;                      /* 48 <- sprite state */
+    uint32_t proc;                      /* 4A <- sprite proc (a far code pointer; never read) */
     int16_t f4e;                        /* 4E never used */
-    int16_t type;                       /* 50 object type 1..255: index+1 of the sprite-making
-                                           procedure in WAP.object_proc */
-    uint16_t flags;                     /* 52 <-> sprite f20: 1 once only, 2 write back on store,
-                                           |=0x3000 when spawned, 0x4000 gone; 1+0x1000 or
+    int16_t type;                       /* 50 object type 1..255: picks WAP.object_proc[type - 1] */
+    uint16_t flags;                     /* 52 -> sprite obj_flags: 1 once only, 2 write back on
+                                           store, |=0x3000 when spawned, 0x4000 gone; 1+0x1000 or
                                            2+0x4000: not spawned again */
     int16_t sprite_class;               /* 54 sprite class 1-7 for WAP_AddSprite */
     uint8_t f56[0x10];                  /* 56 unused bytes */
@@ -198,41 +183,41 @@ struct WAPSPRITE {
                                            spawned; game passes 1, player 4); never read */
     int16_t x;                          /* 04 x of the image's centre */
     int16_t y;                          /* 06 y of the image's centre */
-    int16_t f08;                        /* 08 KEEP: per behaviour: x speed (2:1352, 2:1c50, 2:1e2c,
+    int16_t f08;                        /* 08 per behaviour: x speed (2:1352, 2:1c50, 2:1e2c,
                                            2:2b2e) or target x (2:276e) */
-    int16_t f0a;                        /* 0A KEEP: per behaviour: saved y (2:0990) or target y
+    int16_t f0a;                        /* 0A per behaviour: saved y (2:0990) or target y
                                            (2:276e) */
     uint16_t image;                     /* 0C image number, 1-based (0: none) */
     uint16_t frame;                     /* 0E frame number, 1-based (0: none) */
     int16_t width;                      /* 10 width (hit box and tile tests are relative to x -
                                            width/2 + 1) */
     int16_t height;                     /* 12 height (relative to y - height/2 + 1) */
-    int16_t f14;                        /* 14 KEEP: object parameter copied to/from the room object
+    int16_t f14;                        /* 14 object parameter copied to/from the room object
                                            (WAPOBJ f0e), otherwise unused */
     int16_t wait;                       /* 16 frames before the behaviour runs again (counted down
                                            by WAP_MoveSprites) */
     int16_t cls;                        /* 18 sprite class 1-7 (WAP_AddSprite's 4th argument) */
-    int16_t f1a;                        /* 1A KEEP: object parameter copied to/from the room object
+    int16_t f1a;                        /* 1A object parameter copied to/from the room object
                                            (WAPOBJ f12), otherwise unused */
     uint16_t flags;                     /* 1C 1 remove, 4 dying/not a target, 0x0C touch runs own
                                            hit proc, 0x10 not hurt, 0x40 platform, 0x80 bounces
                                            shots */
     uint16_t draw_flags;                /* 1E 1 uncompressed/unclipped, 2 vflip, 4 hflip, 8 both,
                                            0x20 hidden, 0x80 blink, 0x100 blink phase */
-    uint16_t obj_flags;                 /* 20 the room object's flags (WAPOBJ hit_x): 2 write back,
+    uint16_t obj_flags;                 /* 20 the room object's flags (WAPOBJ flags): 2 write back,
                                            0x2000 made from an object, 0x4000 gone */
-    int16_t f22;                        /* 22 KEEP: object parameter; per behaviour: left limit,
+    int16_t f22;                        /* 22 object parameter; per behaviour: left limit,
                                            start delay, rest y, speed, saved image, saved player
                                            flags */
-    int16_t f24;                        /* 24 KEEP: object parameter; per behaviour: right limit,
+    int16_t f24;                        /* 24 object parameter; per behaviour: right limit,
                                            clip bottom, other y, saved frame */
-    int16_t f26;                        /* 26 KEEP: object parameter; per behaviour: patrol left,
+    int16_t f26;                        /* 26 object parameter; per behaviour: patrol left,
                                            teleport x, save x, push dx, tile value */
-    int16_t f28;                        /* 28 KEEP: object parameter; per behaviour: patrol right,
+    int16_t f28;                        /* 28 object parameter; per behaviour: patrol right,
                                            teleport y, save y, push dy, tile value */
-    int16_t f2a;                        /* 2A KEEP: object parameter; a counter/countdown in all
+    int16_t f2a;                        /* 2A object parameter; a counter/countdown in all
                                            behaviours but 2:0b0c (rise length limit) */
-    int16_t f2c;                        /* 2C KEEP: object parameter; per behaviour: shots per
+    int16_t f2c;                        /* 2C object parameter; per behaviour: shots per
                                            burst (2:0b0c) or countdown (2:2240) */
     int16_t step;                       /* 2E object parameter; step count / index into a movement
                                            or animation table */
@@ -244,16 +229,16 @@ struct WAPSPRITE {
                                            picture of the player, fire delay) */
     int16_t timer2;                     /* 38 second countdown timer (steering delay of homing
                                            shots, pauses) */
-    int16_t f3a;                        /* 3A KEEP: never used */
-    int16_t f3c;                        /* 3C KEEP: never used */
-    int16_t f3e;                        /* 3E KEEP: never used */
-    int16_t f40;                        /* 40 KEEP: never used */
-    int16_t f42;                        /* 42 KEEP: never used */
-    int16_t f44;                        /* 44 KEEP: never used */
-    int16_t f46;                        /* 46 KEEP: never used */
-    int16_t f48;                        /* 48 KEEP: never used */
+    int16_t f3a;                        /* 3A never used */
+    int16_t f3c;                        /* 3C never used */
+    int16_t f3e;                        /* 3E never used */
+    int16_t f40;                        /* 40 never used */
+    int16_t f42;                        /* 42 never used */
+    int16_t f44;                        /* 44 never used */
+    int16_t f46;                        /* 46 never used */
+    int16_t f48;                        /* 48 never used */
     uint32_t score;                     /* 4A score: a shot's owner gets the points of what
-                                           it kills; from/to the object's f28 */
+                                           it kills; from/to the object's score */
     int16_t points;                     /* 4E points scored for killing it */
     int16_t energy;                     /* 50 energy / hit points; hurt by damage, killed at
                                            0 */
@@ -261,27 +246,27 @@ struct WAPSPRITE {
     int16_t hit_y;                      /* 54 y where it was last hit or touched */
     int16_t dir;                        /* 56 direction, keypad style (4 left, 6 right, 8 up, 2
                                            down, 7 9 1 3) */
-    int16_t f58;                        /* 58 KEEP: x velocity of shots and missiles, but tile
+    int16_t f58;                        /* 58 x velocity of shots and missiles, but tile
                                            column in 2:6666 */
-    int16_t f5a;                        /* 5A KEEP: y velocity of shots and missiles, but tile row
+    int16_t f5a;                        /* 5A y velocity of shots and missiles, but tile row
                                            in 2:6666 */
     int16_t facing;                     /* 5C the way it faces (4 / 6; 2 / 8 in 2:2240) */
     int16_t gun_x;                      /* 5E x offset of its gun from x */
     int16_t gun_y;                      /* 60 y offset of its gun from y */
-    int16_t f62;                        /* 62 KEEP: object parameter copied to/from the room object
+    int16_t f62;                        /* 62 object parameter copied to/from the room object
                                            (WAPOBJ f3a), otherwise unused */
     int16_t damage;                     /* 64 damage it does to what it hits or touches (0: none) */
-    int16_t f66;                        /* 66 KEEP: never used */
+    int16_t f66;                        /* 66 never used */
     int16_t anim_step;                  /* 68 index into the player's walking/climbing frame tables
                                            */
     int16_t hit_state;                  /* 6A 1 normal, 2 touched/hurt, 3 dying (set 1 by
                                            WAP_AddSprite) */
     int16_t prev_state;                 /* 6C player: the state whose picture is shown (0 forces a
                                            new picture) */
-    int16_t f6e;                        /* 6E KEEP: never used */
+    int16_t f6e;                        /* 6E never used */
     int16_t state;                      /* 70 state: 1 new; engine movement 2 stand, 3 walk, 4
                                            jump, 5 fall, 6 ladder, 7 duck; else per behaviour */
-    int16_t f72;                        /* 72 KEEP: only ever set to 0 */
+    int16_t f72;                        /* 72 only ever set to 0 */
     uint16_t move_flags;                /* 74 movement flags: 1 catch ladder (up held), 8 ladder
                                            below, 0x10 may duck, 0x40 on a platform, 0x80 firing
                                            picture */
@@ -299,7 +284,7 @@ struct WAPSPRITE {
     int16_t fall_max;                   /* 8C maximum fall per frame */
     WAPSPRITE *touched_by;              /* 8E the class-1 sprite (player) that touched it; written,
                                            never read */
-    WAPSPRITE *f92;                     /* 92 KEEP: platform: the sprite riding it; shot: its owner
+    WAPSPRITE *f92;                     /* 92 platform: the sprite riding it; shot: its owner
                                            who scores (never set by the game) */
     WAPSPRITE *platform;                /* 96 the platform sprite it last stood on (not cleared
                                            when it leaves) */
@@ -308,9 +293,9 @@ struct WAPSPRITE {
     SPRITEPROC proc;                    /* A2 the behaviour now (NULL: frozen) */
     SPRITEPROC proc_default;            /* A6 the default behaviour (given to WAP_AddSprite) */
     SPRITEPROC proc_hit;                /* AA behaviour when touched or hurt */
-    SPRITEPROC fae;                     /* AE KEEP: never used */
+    SPRITEPROC fae;                     /* AE never used */
     SPRITEPROC proc_killed;             /* B2 behaviour when killed */
-    uint32_t fb6;                       /* B6 KEEP: never used */
+    uint32_t fb6;                       /* B6 never used */
     int16_t clip_left;                  /* BA clip rectangle left; -1: the whole view */
     int16_t clip_top;                   /* BC clip rectangle top */
     int16_t clip_right;                 /* BE clip rectangle right (inclusive) */
@@ -352,8 +337,8 @@ struct WAPSPRITE {
     };
     int16_t old_width;                  /* EE previous drawn rectangle width */
     int16_t old_height;                 /* F0 previous drawn rectangle height */
-    int16_t ff2;                        /* F2 KEEP: never used */
-    int16_t ff4;                        /* F4 KEEP: never used */
+    int16_t ff2;                        /* F2 never used */
+    int16_t ff4;                        /* F4 never used */
 };
 
 #define WAPSPRITE_SIZE 0xF6     /* in the original, and in a save slot */
@@ -365,7 +350,7 @@ struct WAP {
     int16_t image_count;                /* 00 images loaded (WAP_ReadImage ++; never read) */
     int16_t f0002;                      /* 02 WAP_InitImages' argument, stored, never read */
     uint8_t f0004[0x100];               /* 04 unused bytes */
-    WAPIMAGE images[256];               /* 0104 already named */
+    WAPIMAGE images[256];               /* 0104 the images */
     int16_t f1d04;                      /* 1D04 unused */
     HPALETTE f1d06;                     /* 1D06 an HPALETTE deleted by WAP_Done, never created */
     uint8_t f1d08[0x0a];                /* 1D08 unused bytes (in the original 1D0E/1D10 would be a
@@ -419,11 +404,10 @@ struct WAP {
     SPRITEPROC object_proc[255];        /* 4BCA each object type's sprite procedure, [type - 1]
                                            (WAP_SetObjectProc) */
     WAPTILE tiles[256];                 /* 4FCA the 256 tile records; map value v -> tiles[v - 1] */
-    WAPROOM rooms[256];                 /* 67CA already named */
+    WAPROOM rooms[256];                 /* 67CA the rooms */
     int16_t f85ca;                      /* 85CA WAP_InitSprites' last argument, stored, never read
                                            */
-    uint16_t class2_size;               /* 85CC sprite slots of class 2 (first in the block);
-                                           E_rooms.c calls it class 0 */
+    uint16_t class2_size;               /* 85CC sprite slots of class 2 (first in the block) */
     uint16_t class1_size;               /* 85CE sprite slots of class 1 (the player) */
     uint16_t class3_size;               /* 85D0 sprite slots of class 3 */
     uint16_t class4_size;               /* 85D2 sprite slots of class 4 (player shots) */

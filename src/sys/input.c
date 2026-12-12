@@ -1,11 +1,9 @@
-/* input.c: the player's key and gamepad bindings. Each action has two keys and two gamepad inputs;
- * the defaults are the original's keys (arrows, Space, Insert and Z) and the usual gamepad layout.
- * Kept in the port's ini file, [Controls], by SDL's names for keys and buttons. */
+/* input.c: the player's key and gamepad bindings, two per action. Defaults are the original's keys
+ * (arrows, Space, Insert, Z). Saved in the [Controls] section of the port's ini by SDL's names. */
 #include "input.h"
 #include "w16_int.h"
 
 #include <SDL.h>
-#include <stdlib.h>
 
 static int binds[2][ACT_COUNT][BIND_SLOTS];
 
@@ -14,7 +12,7 @@ static const char *const act_names[ACT_COUNT] = {
     "Pause", "Menu", "Fast-forward (hold)", "Rewind (hold)", "Quick save", "Quick load"
 };
 
-/* the ini keys */
+/* ini key names: don't change, saved settings use them */
 static const char *const act_ids[ACT_COUNT] = {
     "Left", "Right", "Up", "Down", "Jump", "Fire", "Fire2",
     "Pause", "Menu", "FastForward", "Rewind", "QuickSave", "QuickLoad"
@@ -52,7 +50,7 @@ static const int pad_defaults[ACT_COUNT][BIND_SLOTS] = {
     {SDL_CONTROLLER_BUTTON_LEFTSTICK, BIND_NONE},
 };
 
-/* gamepad inputs as the player sees them, and as the ini keeps them (SDL's names) */
+/* gamepad input names shown to the player, indexed by SDL_GameControllerButton, then LT and RT */
 static const char *const pad_names[PAD_INPUTS] = {
     "A", "B", "X", "Y", "Back", "Guide", "Start", "L3", "R3", "LB", "RB",
     "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Share", "Paddle 1", "Paddle 2",
@@ -121,7 +119,7 @@ void input_code_name(int dev, int code, char *buf, size_t size)
     }
 }
 
-/* the ini's names: SDL's for keys and buttons, "lefttrigger" and "righttrigger" */
+/* ini values: SDL's names for keys and buttons, plus "lefttrigger" and "righttrigger" */
 static void code_id(int dev, int code, char *buf, size_t size)
 {
     if (code == BIND_NONE)
@@ -138,6 +136,7 @@ static void code_id(int dev, int code, char *buf, size_t size)
     }
 }
 
+/* -2 for a name that isn't known (BIND_NONE is a valid result) */
 static int code_from_id(int dev, const char *id)
 {
     if (!id[0])
@@ -170,7 +169,7 @@ void input_load(const char *ini)
                 char key[48], val[64];
                 ini_key(dev, a, s, key, sizeof key);
                 if (!w16_ini_get(ini, "Controls", key, val, sizeof val))
-                    continue;   /* not set: the default */
+                    continue;   /* not set: keep the default */
                 int code = code_from_id(dev, val);
                 if (code != -2)
                     binds[dev][a][s] = code;

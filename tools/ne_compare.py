@@ -3,9 +3,8 @@
 
     python tools/ne_compare.py MICRO1.EXE build/MICRO1.EXE [--seg 2] [--from 0 --to 8A04]
 
-Bytes covered by relocation records are masked out on both sides (they hold link-time
-addresses, which only match once every segment is the same size), so a difference reported
-here is a real code difference. With one file it just lists the segments.
+Bytes covered by relocation records are ignored on both sides, since they hold link-time
+addresses. With one file it just lists the segments.
 """
 import argparse
 import struct
@@ -33,8 +32,8 @@ def segments(path):
             at = start + length
             count = struct.unpack_from("<H", data, at)[0]
             for r in range(count):
-                kind, _, offset = struct.unpack_from("<BBH", data, at + 2 + r * 8)
-                size = {0: 1, 2: 2, 3: 4, 5: 2, 11: 6, 13: 6}.get(kind & 0x0F, 2)
+                kind, rflags, offset = struct.unpack_from("<BBH", data, at + 2 + r * 8)
+                size = {0: 1, 2: 2, 3: 4, 5: 2, 11: 6, 13: 4}.get(kind & 0x0F, 2)
                 seen = set()
                 while offset < len(raw) and offset not in seen:   # chained fixups
                     seen.add(offset)
@@ -42,7 +41,7 @@ def segments(path):
                     for k in range(size):
                         if offset + k < len(mask):
                             mask[offset + k] = 1
-                    if kind & 0x04 or nxt == 0xFFFF:  # additive, or the end of the chain
+                    if rflags & 0x04 or nxt == 0xFFFF:  # additive, or the end of the chain
                         break
                     offset = nxt
         out.append({"n": i + 1, "flags": flags, "bytes": raw, "mask": mask})

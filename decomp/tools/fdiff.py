@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Closer looks at one function of the matching build than match.py's side-by-side listing.
+"""Compares one function of the matching build with the original, more closely than match.py.
 
   fdiff.py diff FILE.c FUNC [--slots] [-n LINES]
-      Aligns the function's instructions with the original's (as a diff, so a block that moved
-      or an extra instruction does not throw off everything after it) and prints how similar
-      they are. Jump and call targets and the numbers in instructions a fixup fills in are
-      ignored. --slots also ignores which stack slot
-      ([bp-N]) an instruction uses, to see how close a function is apart from its frame layout.
+      Lines up the function's instructions with the original's like a diff, so one extra
+      instruction doesn't shift everything after it, and prints how similar they are. Jump and
+      call targets and fixed-up numbers are ignored. --slots also ignores stack slots ([bp-N]).
 
   fdiff.py try FILE.c FUNC VARIANTS.c
-      VARIANTS.c holds other versions of FUNC, each a whole function, separated by lines
-      `/* ---- */`. Each one is put in FILE.c in place of FUNC (from its address comment to the
-      next one), compiled, and ranked by how many instructions line up with the original's (a
-      count of differing bytes says little once the length differs). FILE.c is not changed.
+      Compiles each version of FUNC in VARIANTS.c (whole functions separated by `/* ---- */`
+      lines) in place of the one in FILE.c, and ranks them by how many instructions line up.
+      FILE.c is not changed.
 
 Both need what match.py needs (MSVC_DIR, dosbox, capstone, gamefiles/MICRO1.EXE).
 """
