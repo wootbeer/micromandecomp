@@ -134,8 +134,12 @@ touch screen, Back or Select on a gamepad). On a phone or handheld the game is a
 itself when the app goes to the background, in its own slot (`micro1.st9`): Game > Load Autosave
 puts it back, as Android may close an app in the background without warning. A state file only
 loads in the same build of the program it was saved with. The game's own Save, on the save disks,
-is separate and stays as it was. (In the 32-bit Android build, states last until the app is
-closed.)
+is separate and stays as it was.
+
+On 32-bit Android (older phones, many TV boxes) quick saves last only until the app is closed
+(the game says "Saved until the app closes") and there is no autosave: use the game's own save
+disks for progress you want to keep. 64-bit devices (most phones of recent years, the Retroid
+Pocket) keep quick saves between sessions.
 
 **Rewind**: hold R (or LT) to go back in time, up to 30 seconds, then let go to play on from there.
 **Fast-forward**: hold F (or RT). The game's own speed setting (Game > Set Speed) is unchanged; the

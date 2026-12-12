@@ -393,9 +393,15 @@ void state_request_save(int slot)
         want_save = slot;
 }
 
+int state_files(void)
+{
+    return FILE_STATES;
+}
+
 void state_request_autosave(void)
 {
-    want_save = STATE_AUTO_SLOT;
+    if (FILE_STATES)                    /* one kept in memory would go with the app */
+        want_save = STATE_AUTO_SLOT;
 }
 
 void state_request_load(int slot)
@@ -526,7 +532,7 @@ void state_safe_point(void)
         if (slot == STATE_AUTO_SLOT)
             snprintf(msg, sizeof msg, written || !FILE_STATES ? "Autosaved" : "Autosaved for now: cannot write the file");
         else
-            snprintf(msg, sizeof msg, written || !FILE_STATES ? "Saved (slot %d)" : "Saved for now (slot %d): cannot write the file", slot);
+            snprintf(msg, sizeof msg, !FILE_STATES ? "Saved until the app closes" : written ? "Saved (slot %d)" : "Saved for now (slot %d): cannot write the file", slot);
         ui_status_text(msg);
         plat_log("state %d saved: %u KB, arena %u KB", slot, (unsigned)(slots[slot].len >> 10),
                  (unsigned)(w16_arena_used() >> 10));

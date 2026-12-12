@@ -286,7 +286,7 @@ static void menu_add_states(W16Menu *m)
         {0, ""}, {ID_QUICK_SAVE, "&Quick Save\tF5"}, {ID_QUICK_LOAD, "Quick &Load\tF7"},
         {ID_LOAD_AUTOSAVE, "Load &Autosave"},
     };
-    int n = (int)(sizeof add / sizeof add[0]);
+    int n = (int)(sizeof add / sizeof add[0]) - (state_files() ? 0 : 1);   /* no autosave */
     pop->sub = realloc(pop->sub, (pop->nsub + n) * sizeof *pop->sub);
     memset(&pop->sub[pop->nsub], 0, n * sizeof *pop->sub);
     for (int i = 0; i < n; i++) {

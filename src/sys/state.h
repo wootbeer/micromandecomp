@@ -56,6 +56,9 @@ void state_request_load(int slot);
  * (Android may then close it without warning) */
 #define STATE_AUTO_SLOT 9
 void state_request_autosave(void);
+/* whether states are written to files (64-bit builds): a 32-bit build keeps them until it closes,
+ * and has no autosave */
+int state_files(void);
 void state_rewinding(int on);
 void state_set_rewind(int enabled);
 void state_set_speed(int percent);  /* the speed when not rewinding (fast-forward) */
