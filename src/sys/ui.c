@@ -4,6 +4,7 @@
 #include "ui.h"
 #include "font8x16.h"
 #include "w16_int.h"
+#include "state.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -248,7 +249,10 @@ static int parse_menu(const uint8_t *b, size_t size, size_t *p, MenuItem **out)
 
 static W16Menu *the_menu;
 
-#define ID_PORT_SETTINGS 0x7F01   /* the port's own menu item: not a command the game knows */
+#define ID_PORT_SETTINGS 0x7F01   /* the port's own menu items: not commands the game knows */
+#define ID_QUICK_SAVE 0x7F02
+#define ID_QUICK_LOAD 0x7F03
+#define ID_LOAD_AUTOSAVE 0x7F04
 
 /* "Port Settings..." at the end of the Display menu (or the last menu but Help) */
 static void menu_add_settings(W16Menu *m)
@@ -267,6 +271,31 @@ static void menu_add_settings(W16Menu *m)
     snprintf(it->text, sizeof it->text, "&Port Settings...\tF9");
 }
 
+/* Quick Save, Quick Load and Load Autosave at the end of the menu with the game's Restore (the
+ * first menu if none has it): on a touch screen or a gamepad the menu is the way to them */
+static void menu_add_states(W16Menu *m)
+{
+    if (m->nbar < 1)
+        return;
+    MenuItem *pop = &m->bar[0];
+    for (int i = 0; i < m->nbar; i++)
+        for (int k = 0; k < m->bar[i].nsub; k++)
+            if (m->bar[i].sub[k].id == 1312)        /* IDM_RESTORE */
+                pop = &m->bar[i];
+    static const struct { int id; const char *text; } add[] = {
+        {0, ""}, {ID_QUICK_SAVE, "&Quick Save\tF5"}, {ID_QUICK_LOAD, "Quick &Load\tF7"},
+        {ID_LOAD_AUTOSAVE, "Load &Autosave"},
+    };
+    int n = (int)(sizeof add / sizeof add[0]);
+    pop->sub = realloc(pop->sub, (pop->nsub + n) * sizeof *pop->sub);
+    memset(&pop->sub[pop->nsub], 0, n * sizeof *pop->sub);
+    for (int i = 0; i < n; i++) {
+        MenuItem *it = &pop->sub[pop->nsub++];
+        it->id = add[i].id;
+        snprintf(it->text, sizeof it->text, "%s", add[i].text);
+    }
+}
+
 HMENU ui_load_menu(LPCSTR name)
 {
     char key[64];
@@ -283,6 +312,7 @@ HMENU ui_load_menu(LPCSTR name)
     m->nbar = parse_menu(r->data, r->size, &p, &m->bar);
     if (!the_menu) {
         the_menu = m;
+        menu_add_states(m);
         menu_add_settings(m);
     }
     return (HMENU)m;
@@ -375,6 +405,13 @@ static void menu_choose(void)
         return;
     }
     menu_close(1);
+    if (id == ID_QUICK_SAVE || id == ID_QUICK_LOAD || id == ID_LOAD_AUTOSAVE) {
+        if (id == ID_QUICK_SAVE)
+            state_request_save(0);
+        else
+            state_request_load(id == ID_QUICK_LOAD ? 0 : STATE_AUTO_SLOT);
+        return;
+    }
     w16_post((HWND)w16_main_window(), WM_COMMAND, (WPARAM)id, 0);
 }
 

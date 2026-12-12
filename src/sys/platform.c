@@ -851,7 +851,8 @@ void plat_text_input(int on)
  * action: "shot FILE.bmp" (the window's picture), "key VK" / "keydown VK" / "keyup VK" (a number or
  * a letter), "cmd ID" (a menu command), "finger down|move|up ID X Y" (a touch, X and Y
  * from 0 to 1), "press NAME" / "release NAME" (a key by SDL's name, as the keyboard sends it),
- * "pad ..." (a virtual gamepad, below), "size W H" (the window's), "quit". For checking the port against the original. */
+ * "pad ..." (a virtual gamepad, below), "size W H" (the window's), "background" (as a phone
+ * putting the app in the background), "quit". For checking the port against the original. */
 
 typedef struct {
     uint32_t at;
@@ -983,6 +984,10 @@ static void script_run(void)
             k.key.keysym.scancode = SDL_GetScancodeFromName(st->arg);
             k.key.keysym.sym = SDL_GetKeyFromScancode(k.key.keysym.scancode);
             SDL_PushEvent(&k);
+        }
+        else if (!strcmp(st->action, "background")) {
+            SDL_Event e = {.type = SDL_APP_WILLENTERBACKGROUND};
+            SDL_PushEvent(&e);
         }
         else if (!strcmp(st->action, "quit"))
             quit_requested = 1;
@@ -1516,6 +1521,11 @@ int plat_pump(void)
         switch (e.type) {
         case SDL_QUIT:
             quit_requested = 1;
+            break;
+        case SDL_APP_WILLENTERBACKGROUND:
+            /* Android pauses the app now and may close it later without a word: save the game
+             * at the next point between its messages (before the app stops at its next pump) */
+            state_request_autosave();
             break;
         case SDL_KEYDOWN:
         case SDL_KEYUP: {

@@ -393,6 +393,11 @@ void state_request_save(int slot)
         want_save = slot;
 }
 
+void state_request_autosave(void)
+{
+    want_save = STATE_AUTO_SLOT;
+}
+
 void state_request_load(int slot)
 {
     if (slot >= 0 && slot < SLOTS)
@@ -507,7 +512,9 @@ static int step_back(void)
 
 void state_safe_point(void)
 {
-    if (ui_active())
+    /* the port's menu or settings being open does not stop the autosave: the app may not come
+     * back from the background (the game is at the top of its loop either way) */
+    if (ui_active() && want_save != STATE_AUTO_SLOT)
         return;
     if (want_save >= 0) {
         int slot = want_save;
@@ -516,7 +523,10 @@ void state_safe_point(void)
         slot_full[slot] = 1;
         int written = write_file(slot, &slots[slot]);
         char msg[64];
-        snprintf(msg, sizeof msg, written || !FILE_STATES ? "Saved (slot %d)" : "Saved for now (slot %d): cannot write the file", slot);
+        if (slot == STATE_AUTO_SLOT)
+            snprintf(msg, sizeof msg, written || !FILE_STATES ? "Autosaved" : "Autosaved for now: cannot write the file");
+        else
+            snprintf(msg, sizeof msg, written || !FILE_STATES ? "Saved (slot %d)" : "Saved for now (slot %d): cannot write the file", slot);
         ui_status_text(msg);
         plat_log("state %d saved: %u KB, arena %u KB", slot, (unsigned)(slots[slot].len >> 10),
                  (unsigned)(w16_arena_used() >> 10));

@@ -127,11 +127,15 @@ and the others open the menu.
 - Keyboard and Gamepad: what each key and button does. Enter (or A) on a box waits for the key or
   button to put there; Backspace clears it.
 
-**Save states**: quick save (F5) keeps the whole game as it is, anywhere, and quick load (F7) puts
-it back, also after the program has been closed: the state is in `micro1.st0` next to the saves.
-A state file only loads in the same build of the program it was saved with. The game's own Save,
-on the save disks, is separate and stays as it was. (In the 32-bit Android build, quick saves last
-until the app is closed.)
+**Save states**: quick save (F5, or R3 on a gamepad) keeps the whole game as it is, anywhere, and
+quick load (F7, or L3) puts it back, also after the program has been closed: the state is in
+`micro1.st0` next to the saves. Both are also at the end of the Game menu (the menu button on a
+touch screen, Back or Select on a gamepad). On a phone or handheld the game is also saved by
+itself when the app goes to the background, in its own slot (`micro1.st9`): Game > Load Autosave
+puts it back, as Android may close an app in the background without warning. A state file only
+loads in the same build of the program it was saved with. The game's own Save, on the save disks,
+is separate and stays as it was. (In the 32-bit Android build, states last until the app is
+closed.)
 
 **Rewind**: hold R (or LT) to go back in time, up to 30 seconds, then let go to play on from there.
 **Fast-forward**: hold F (or RT). The game's own speed setting (Game > Set Speed) is unchanged; the

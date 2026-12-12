@@ -52,6 +52,10 @@ uint32_t w16_ticks_done(void);
 /* from the platform */
 void state_request_save(int slot);
 void state_request_load(int slot);
+/* the autosave: its own slot, written when a phone or handheld puts the app in the background
+ * (Android may then close it without warning) */
+#define STATE_AUTO_SLOT 9
+void state_request_autosave(void);
 void state_rewinding(int on);
 void state_set_rewind(int enabled);
 void state_set_speed(int percent);  /* the speed when not rewinding (fast-forward) */
