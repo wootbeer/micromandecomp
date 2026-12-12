@@ -122,7 +122,7 @@ static Wave *wave_file(const char *name)
 
 typedef struct {
     Wave *wave;
-    uint32_t pos;               /* 16.16 */
+    uint64_t pos;               /* 16.16; 64 bits, as some effects are longer than 65536 samples */
     uint32_t step;
     int loops;                  /* -1 forever */
     Wave *queue[QLEN];
@@ -147,8 +147,8 @@ static int voice_mix(Voice *v, float *out, int frames, float gain)
     int done = 0;
     while (v->wave && done < frames) {
         Wave *w = v->wave;
-        uint32_t idx = v->pos >> 16;
-        if (idx >= (uint32_t)w->len) {
+        uint64_t idx = v->pos >> 16;
+        if (idx >= (uint64_t)w->len) {
             if (v->loops != 0) {
                 if (v->loops > 0)
                     v->loops--;
@@ -168,7 +168,7 @@ static int voice_mix(Voice *v, float *out, int frames, float gain)
             break;
         }
         uint32_t frac = v->pos & 0xffff;
-        int s0 = w->pcm[idx], s1 = idx + 1 < (uint32_t)w->len ? w->pcm[idx + 1] : s0;
+        int s0 = w->pcm[idx], s1 = idx + 1 < (uint64_t)w->len ? w->pcm[idx + 1] : s0;
         float s = (s0 + (s1 - s0) * (frac / 65536.0f)) / 32768.0f * gain;
         out[done * 2] += s;
         out[done * 2 + 1] += s;

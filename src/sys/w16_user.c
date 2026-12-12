@@ -105,8 +105,8 @@ static MSG queue[QSIZE];
 static int qhead, qcount;
 static int quit_posted, quit_code;
 static int close_posted;        /* the player asked to quit: WM_CLOSE went to the main window */
-static int close_wanted;        /* the player asked to quit (maybe before the main window exists) */
 static int running;             /* the game has got to its message loop */
+static int close_wanted;        /* the player asked to quit (maybe before the main window exists) */
 static int paint_pending;
 
 typedef struct {
@@ -258,6 +258,9 @@ DWORD GetTickCount(void) { return w16_clock(); }
 static void post_close(void)
 {
     close_wanted = 1;
+    if (!running)
+        plat_exit_now();        /* still starting (its WM_CREATE dialogs): its WM_CLOSE would free
+                                 * what is not there yet, and there is nothing to keep */
     if (main_win && !quit_posted && !close_posted) {
         close_posted = 1;
         w16_post((HWND)main_win, WM_CLOSE, 0, 0);
