@@ -20,7 +20,8 @@ Obtainium, take a higher `versionCode` as an update, so every release needs a hi
 
 To release:
 
-1. Put the new version in `VERSION` (for example `0.2.0`) and commit it on `main`.
+1. Put the new version in `VERSION` (for example `0.2.0`), add a `## 0.2.0` section at the top of
+   `CHANGELOG.md`, and commit both on `main`. The release notes are that section.
 2. Tag that commit `v` and the version, and push the tag:
 
    ```
@@ -30,7 +31,7 @@ To release:
    git push origin v0.2.0
    ```
 
-The release job checks that the tag matches `VERSION`, and stops if it does not.
+The release job stops if the tag doesn't match `VERSION` or `CHANGELOG.md` has no section for it.
 
 The Android signing key
 -----------------------
