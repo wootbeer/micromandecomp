@@ -97,9 +97,11 @@ void plat_wait(uint32_t ms);
 void plat_log(const char *fmt, ...);
 void plat_fatal(const char *fmt, ...);
 void plat_exit_now(void);
+int w16_game_ready(void);       /* the game has reached its message loop */
 const char *plat_version(void);
 void plat_open_url(const char *url);           /* the window was closed before the game was running: quit */
 /* the port's interface over the game: menus, dialogs, message boxes (ui.c) */
 int ui_active(void);
+int ui_modal(void);
 
 #endif

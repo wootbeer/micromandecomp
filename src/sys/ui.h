@@ -14,6 +14,7 @@ int ui_message_box(LPCSTR text, LPCSTR caption, UINT type);
 void ui_status_text(LPCSTR text);
 
 int ui_active(void);            /* a menu, dialog or message box is up */
+int ui_modal(void);             /* one of the game's dialogs or message boxes is up */
 int ui_is_dialog(HWND h);       /* h is a dialog or one of its controls */
 LRESULT ui_dialog_message(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 void ui_focus(HWND h);           /* SetFocus on a dialog's control */
@@ -50,6 +51,7 @@ void plat_text_input(int on);    /* the on-screen keyboard (where there is one) 
 /* from w16_user.c */
 void w16_pump_once(void);
 int w16_close_wanted(void);
+int w16_game_ready(void);
 void w16_key(int vk, int down);
 int w16_key_is_down(int vk);
 void w16_keys_release_all(void);

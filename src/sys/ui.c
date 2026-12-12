@@ -357,7 +357,9 @@ static void menu_close(int send)
 
 void ui_open_menu(void)
 {
-    if (!the_menu || menu_open)
+    /* not while the game is starting or in one of its dialogs: Windows disables the window under a
+     * modal dialog, and the game's commands would run on a game that is not there yet */
+    if (!the_menu || menu_open || ui_modal() || !w16_game_ready())
         return;
     HWND w = (HWND)w16_main_window();
     if (w) {
@@ -1556,6 +1558,7 @@ static void settings_draw(void)
 
 /* --- from the platform ------------------------------------------------------------------------ */
 
+int ui_modal(void) { return dlg != NULL || mbox != NULL; }
 int ui_active(void) { return menu_open || dlg != NULL || mbox != NULL || settings_up; }
 
 int ui_key_char(int vk)

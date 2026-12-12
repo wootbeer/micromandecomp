@@ -1135,7 +1135,7 @@ static void action(int act, int down)
     }
     switch (act) {
     case ACT_PAUSE:
-        if (down && w16_main_window())
+        if (down && w16_main_window() && w16_game_ready() && !ui_modal())
             w16_post((HWND)w16_main_window(), WM_COMMAND, 806, 0);   /* Game, Pause */
         break;
     case ACT_MENU:

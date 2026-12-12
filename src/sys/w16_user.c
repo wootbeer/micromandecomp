@@ -320,6 +320,9 @@ BOOL GetMessage(MSG *msg, HWND w, UINT first, UINT last)
     return msg->message != WM_QUIT;
 }
 
+/* the game has finished starting (its WM_CREATE, with its dialogs) and reached its message loop */
+int w16_game_ready(void) { return running; }
+
 /* the player closed the window, or the game is quitting: a dialog or message box ends (as with
  * Cancel), as it would not otherwise ever be answered */
 int w16_close_wanted(void)
