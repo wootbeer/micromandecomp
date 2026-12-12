@@ -29,6 +29,20 @@ SCALAR = {'int16_t': ('int', 2), 'uint16_t': ('unsigned', 2), 'int32_t': ('long'
           'BITMAPINFO_PAL': ('BITMAPINFOHEADER', 40)}
 SCALAR.update({k: (k, v) for k, v in SIZES.items()})
 
+# fields whose 16-bit type is not what the port's type suggests (found while matching):
+# (record, field) -> C type
+FIELD_TYPES = {
+    # (width and height stay int: compared signed in FlyerProc; halving them is shr, so the
+    # original casts to unsigned there)
+    ('WAPSPRITE', 'f72'): 'unsigned',
+    ('WAPSPRITE', 'flags'): 'int',              # zeroed together with int fields (WAP_AddSprite)
+    ('WAPSPRITE', 'draw_flags'): 'int',
+    ('WAPSPRITE', 'obj_flags'): 'int',
+    ('WAP', 'page1'): 'BYTE _huge *',           # __AHINCR arithmetic
+    ('WAP', 'page2'): 'BYTE _huge *',
+    ('WAPIMAGE', 'data'): 'BYTE _huge *',
+}
+
 FIELD = re.compile(r'^\s+((?:const\s+)?[A-Za-z_]\w*)\s*(\*?)\s*(\w+)\s*(?:\[([^\]]+)\])?\s*;\s*/\*\s*([0-9A-Fa-f]+)\b')
 
 
@@ -50,6 +64,7 @@ def records(text):
 
 def emit(name, fields):
     size = SIZES[name]
+    over = {f: t for (r, f), t in FIELD_TYPES.items() if r == name}
     lines = [f'struct {name} {{']
     at = 0
     fields = sorted(fields, key=lambda f: f[0])
@@ -67,6 +82,11 @@ def emit(name, fields):
             lines.append(f'    /* {field} ({typ}) is the fields that follow */')
             continue
         n = count or 1
+        if field in over:
+            t = over[field]
+            lines.append(f'    {t} {field};'.replace('* ', '*'))
+            at = nxt
+            continue
         if ptr:
             ctype, csize = (SCALAR.get(typ, (typ, 0))[0] + ' FAR *'), 4
         elif typ in SCALAR:
@@ -119,6 +139,16 @@ PARAM_TYPES = [(r'\bint16_t\b', 'int'), (r'\buint16_t\b', 'unsigned'), (r'\bint3
 OVERRIDES = {
     'WAP_MergeRects': 'BOOL WAP_MergeRects(const int FAR *a, unsigned ka, const int FAR *b, unsigned kb, int dx, int dy, int FAR *out)',
     'WAP_DelSprites': 'int WAP_DelSprites(WAP FAR *w, unsigned cls)',
+    'WAP_AddPat': 'WAPPAT FAR *WAP_AddPat(WAP FAR *w, unsigned x, unsigned y, int image, int frame)',
+    'WAP_TileRect': 'void WAP_TileRect(WAP FAR *w, int x, int y, const RECT FAR *tilerect, RECT FAR *out)',
+    'WAP_LadderAt': 'BOOL WAP_LadderAt(WAP FAR *w, int x, int y, int FAR *outx)',
+    'WAP_OnFloor': 'BOOL WAP_OnFloor(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)',
+    'WAP_HitWallRight': 'BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx)',
+    'WAP_HitWallLeft': 'BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx)',
+    'WAP_HitCeiling': 'BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)',
+    'WAP_ClimbUp': 'BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)',
+    'WAP_ClimbDown': 'BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)',
+    'WAP_OnPlatform': 'BOOL WAP_OnPlatform(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy)',
     'WAP_LoadPageRLE': 'BOOL WAP_LoadPageRLE(WAP FAR *w, HFILE f, const BITMAPINFOHEADER FAR *bih, int page)',
 }
 PASCAL = re.compile(r'^(Dlg\w+|MainWndProc|WinMain)$')
@@ -167,6 +197,32 @@ def generate2():
            'typedef struct MIXWAVE MIXWAVE, FAR *LPMIXWAVE;',
            'typedef struct { WORD wSize; HWAVEMIX hMixSession; int iChannel; LPMIXWAVE lpMixWave;',
            '                 HWND hWndNotify; DWORD dwFlags; WORD wLoops; } MIXPLAYPARAMS;', '',
+           'HWAVEMIX FAR PASCAL WaveMixInit(void);',
+           'UINT FAR PASCAL WaveMixActivate(HWAVEMIX mix, BOOL activate);',
+           'LPMIXWAVE FAR PASCAL WaveMixOpenWave(HWAVEMIX mix, LPCSTR name, HINSTANCE inst, DWORD flags);',
+           'UINT FAR PASCAL WaveMixOpenChannel(HWAVEMIX mix, int channel, DWORD flags);',
+           'UINT FAR PASCAL WaveMixPlay(MIXPLAYPARAMS FAR *params);',
+           'UINT FAR PASCAL WaveMixFlushChannel(HWAVEMIX mix, int channel, DWORD flags);',
+           'UINT FAR PASCAL WaveMixCloseChannel(HWAVEMIX mix, int channel, DWORD flags);',
+           'UINT FAR PASCAL WaveMixFreeWave(HWAVEMIX mix, LPMIXWAVE wave);',
+           'UINT FAR PASCAL WaveMixCloseSession(HWAVEMIX mix);',
+           'void FAR PASCAL WaveMixPump(void);',
+           '#define WMIX_QUEUEWAVE 0x00',
+           '#define WMIX_CLEARQUEUE 0x01',
+           '#define WMIX_USELRUCHANNEL 0x02',
+           '#define WMIX_HIGHPRIORITY 0x04',
+           '#define WMIX_WAIT 0x08',
+           '#define WMIX_ALL 0x0001',
+           '#define WMIX_NOREMIX 0x0002',
+           '#define WMIX_OPENSINGLE 0',
+           '#define WMIX_OPENALL 1',
+           '#define WMIX_OPENCOUNT 2',
+           '#define WMIX_FILE 0x0001',
+           '#define WMIX_RESOURCE 0x0002',
+           '#define WMIX_MEMORY 0x0004', '',
+           '/* the timer in MICRO1.DLL */',
+           'BOOL FAR PASCAL TIMER_INIT(UINT ms, UINT msg, HWND hwnd);',
+           'void FAR PASCAL TIMER_DONE(void);', '',
            '#define TBL_END ((int)0xDCBA)', '',
            '/* the engine */']
     out += prototypes(SRC)

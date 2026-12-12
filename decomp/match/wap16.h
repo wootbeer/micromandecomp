@@ -27,7 +27,7 @@ struct WAPIMAGE {
     HGLOBAL data_mem;
     DWORD FAR *frame_offset;
     DWORD FAR *frame_size;
-    BYTE FAR *data;
+    BYTE _huge *data;
 };
 typedef char check_WAPIMAGE[sizeof(struct WAPIMAGE) == 0x1C ? 1 : -1];
 
@@ -141,9 +141,9 @@ struct WAPSPRITE {
     int wait;
     int cls;
     int f1a;
-    unsigned flags;
-    unsigned draw_flags;
-    unsigned obj_flags;
+    int flags;
+    int draw_flags;
+    int obj_flags;
     int f22;
     int f24;
     int f26;
@@ -183,7 +183,7 @@ struct WAPSPRITE {
     int prev_state;
     int f6e;
     int state;
-    int f72;
+    unsigned f72;
     unsigned move_flags;
     int jump_step;
     int FAR *jump_table;
@@ -265,8 +265,8 @@ struct WAP {
     HGLOBAL page1_mem;
     HGLOBAL page2_mem;
     HDC hdc;
-    BYTE FAR *page1;
-    BYTE FAR *page2;
+    BYTE _huge *page1;
+    BYTE _huge *page2;
     BITMAPINFOHEADER page1_info;
     BYTE page1_info_rest[0x404];
     BITMAPINFOHEADER page2_info;

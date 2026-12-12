@@ -13,6 +13,34 @@ typedef struct MIXWAVE MIXWAVE, FAR *LPMIXWAVE;
 typedef struct { WORD wSize; HWAVEMIX hMixSession; int iChannel; LPMIXWAVE lpMixWave;
                  HWND hWndNotify; DWORD dwFlags; WORD wLoops; } MIXPLAYPARAMS;
 
+HWAVEMIX FAR PASCAL WaveMixInit(void);
+UINT FAR PASCAL WaveMixActivate(HWAVEMIX mix, BOOL activate);
+LPMIXWAVE FAR PASCAL WaveMixOpenWave(HWAVEMIX mix, LPCSTR name, HINSTANCE inst, DWORD flags);
+UINT FAR PASCAL WaveMixOpenChannel(HWAVEMIX mix, int channel, DWORD flags);
+UINT FAR PASCAL WaveMixPlay(MIXPLAYPARAMS FAR *params);
+UINT FAR PASCAL WaveMixFlushChannel(HWAVEMIX mix, int channel, DWORD flags);
+UINT FAR PASCAL WaveMixCloseChannel(HWAVEMIX mix, int channel, DWORD flags);
+UINT FAR PASCAL WaveMixFreeWave(HWAVEMIX mix, LPMIXWAVE wave);
+UINT FAR PASCAL WaveMixCloseSession(HWAVEMIX mix);
+void FAR PASCAL WaveMixPump(void);
+#define WMIX_QUEUEWAVE 0x00
+#define WMIX_CLEARQUEUE 0x01
+#define WMIX_USELRUCHANNEL 0x02
+#define WMIX_HIGHPRIORITY 0x04
+#define WMIX_WAIT 0x08
+#define WMIX_ALL 0x0001
+#define WMIX_NOREMIX 0x0002
+#define WMIX_OPENSINGLE 0
+#define WMIX_OPENALL 1
+#define WMIX_OPENCOUNT 2
+#define WMIX_FILE 0x0001
+#define WMIX_RESOURCE 0x0002
+#define WMIX_MEMORY 0x0004
+
+/* the timer in MICRO1.DLL */
+BOOL FAR PASCAL TIMER_INIT(UINT ms, UINT msg, HWND hwnd);
+void FAR PASCAL TIMER_DONE(void);
+
 #define TBL_END ((int)0xDCBA)
 
 /* the engine */
@@ -24,7 +52,7 @@ BOOL WAP_LoadPage(WAP FAR *w, LPCSTR name, int page);                           
 BOOL WAP_WipePage(WAP FAR *w, int page, int effect);                                                 /* 1:0a48 */
 BOOL WAP_SetWipe(WAP FAR *w, int effect);                                                            /* 1:11a6 */
 BOOL WAP_InitPats(WAP FAR *w, unsigned arg);                                                         /* 1:11c8 */
-WAPPAT FAR *WAP_AddPat(WAP FAR *w, int x, int y, int image, int frame);                              /* 1:1226 */
+WAPPAT FAR *WAP_AddPat(WAP FAR *w, unsigned x, unsigned y, int image, int frame);                    /* 1:1226 */
 unsigned WAP_DrawPats(WAP FAR *w);                                                                   /* 1:12b4 */
 BOOL WAP_DrawPatNoClip(WAP FAR *w, WAPPAT FAR *pat);                                                 /* 1:1336 */
 int WAP_DrawPat(WAP FAR *w, WAPPAT FAR *spr);                                                        /* 1:179a */
@@ -59,18 +87,18 @@ int WAP_GetRoomDown(WAP FAR *w);                                                
 int WAP_GetRoomRight(WAP FAR *w);                                                                    /* 1:928a */
 int WAP_GetRoomLeft(WAP FAR *w);                                                                     /* 1:92be */
 int WAP_MoveInRoom(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y);                                    /* 1:92f2 */
-BOOL WAP_LadderAt(WAP FAR *w, int x, int y, int *outx);                                              /* 1:9886 */
-BOOL WAP_OnFloor(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outy);                           /* 1:9990 */
+BOOL WAP_LadderAt(WAP FAR *w, int x, int y, int FAR *outx);                                          /* 1:9886 */
+BOOL WAP_OnFloor(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);                       /* 1:9990 */
 unsigned WAP_GetTile(WAP FAR *w, int tx, int ty);                                                    /* 1:9d7e */
 BOOL WAP_SetTile(WAP FAR *w, int tx, int ty, unsigned value);                                        /* 1:9dea */
 BOOL WAP_DrawUnderTile(WAP FAR *w, int tx, int ty);                                                  /* 1:9ede */
-void WAP_TileRect(WAP FAR *w, int x, int y, const RECT *tilerect, RECT *out);                        /* 1:9fc6 */
-BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outx);                      /* 1:a056 */
-BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outx);                       /* 1:a1dc */
-BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outy);                        /* 1:a35e */
-BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outy);                           /* 1:a580 */
-BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outy);                         /* 1:a8b0 */
-BOOL WAP_OnPlatform(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int *outy);                        /* 1:ab3e */
+void WAP_TileRect(WAP FAR *w, int x, int y, const RECT FAR *tilerect, RECT FAR *out);                /* 1:9fc6 */
+BOOL WAP_HitWallRight(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx);                  /* 1:a056 */
+BOOL WAP_HitWallLeft(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outx);                   /* 1:a1dc */
+BOOL WAP_HitCeiling(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);                    /* 1:a35e */
+BOOL WAP_ClimbUp(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);                       /* 1:a580 */
+BOOL WAP_ClimbDown(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);                     /* 1:a8b0 */
+BOOL WAP_OnPlatform(WAP FAR *w, WAPSPRITE FAR *spr, int x, int y, int FAR *outy);                    /* 1:ab3e */
 BOOL WAP_InitPal(WAP FAR *w, int arg);                                                               /* 1:ad2a */
 BOOL WAP_LoadPal(WAP FAR *w, LPCSTR path);                                                           /* 1:adbc */
 BOOL WAP_RealizePal(WAP FAR *w);                                                                     /* 1:aeb0 */

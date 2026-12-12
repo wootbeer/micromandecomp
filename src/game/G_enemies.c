@@ -550,6 +550,7 @@ int FloorGunnerProc(WAPSPRITE *spr)
         n = spr->step++;
         if ((uint16_t)spr->f2a < n) {
             spr->state = 0x11;
+            spr->counter2 = 0;          /* counts the shots of the burst (found by the matching build) */
         } else if (spr->x > g_player->x) {
             spr->facing = 4;
             spr->draw_flags &= ~4;

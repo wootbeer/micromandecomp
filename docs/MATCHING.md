@@ -83,13 +83,54 @@ that have been written so far in the original's order, each after a comment with
 
 What has been learnt about the source's shape (each found by trying until a function matched):
 
-- Locals are set where they are first needed, not where they are declared: a counter set to 0
-  at its declaration and one set after the early returns compile differently
-  (`WAP_SpawnRoomObjects`).
-- Two locals set one after the other to constants become one 32-bit move: keep them together.
-- `--x` inside a condition (`if (w == NULL || --type >= 0xff)`) rather than `x - 1` twice
-  (`WAP_SetObjectProc`).
-- `/* 2:1234 */` may be followed by other comments before the function; `match.py` skips them.
+**Returns and control flow**
+- Every `return 0` jumping to one `xor ax,ax` before the epilogue comes from `goto fail;` with
+  `fail: return FALSE;` at the end, or from nested ifs ending in one return. Plain early
+  `return`s are compiled where they are written.
+- The order of blocks in the output follows the source: where the original has a block late, the
+  source had it late (`if (state != 1) { ... } else { init }`, a `goto` to a shared tail).
+- A `switch` compiled as a compare chain on bx was an `if` / `else if` chain.
+- Identical tails of branches are merged, keeping the first copy; where the original keeps the
+  later one, the source jumped there with `goto`.
+- A loop with no test on entry means the loop's own test replaced an explicit check.
+- A search loop: `for (...) if (found) { ...; return p; }`, not `break` and a test after.
+
+**Variables**
+- Write fields directly (`spr->frame--`, `spr->y` everywhere) rather than through local copies;
+  table lookups are written again, not kept in a local.
+- Locals are set where they are first needed, not where they are declared.
+- Two constant stores become one 32-bit move only when the two fields have different types;
+  fields of the same type share a zero register. The order of the stores matters
+  (`i = 0; drawn = 0;` merges, the other order does not).
+- `ok = x != y ? FALSE : TRUE;` gives the original's branch layout; clamps are ternaries
+  (`x = x > 10 ? 10 : x`), the timer clamp is `max()` then `min()`.
+- `lea reg,[constant]` in the original: a field was set to a constant early and read back.
+- Fields of the same kind that get the same value were declared with the same type; check the
+  type when an extra `xor cx,cx` or a missing 32-bit move appears.
+
+**Loops**
+- `dec cx` / `jne` loops come from a pointer walked with a counter going down
+  (`for (i = 256; i; i--) { p->... ; p++; }`); an index loop over a record array
+  (`w->images[i].x`) gives a pointer and a down counter as well, from the first field used.
+- In a loop over a table, `k++;` as a statement of its own, not `tbl[k++]` inside a call.
+- MSC 8 does not unroll: calls with constants 1 to 7 in a row were written out.
+- Code that appears twice was written twice, often as a macro with its own `{ }` block and
+  locals (the tile test in the collision functions, the sprite freeing in three functions).
+
+**Types**
+- Halving a width is `shr`: the original casts to unsigned there; `width` itself is int (it is
+  compared signed).
+- Page and image data are `BYTE _huge *` (`__AHINCR` arithmetic).
+- `char` for single characters (it changes the frame size).
+- Some functions were compiled without optimisation (`__AHINCR`, `mov ax, 0`, `jne +3; jmp`):
+  wrap them in `#pragma optimize("", off)` / `#pragma optimize("", on)` (`WAP_CopyPage`).
+
+**Not yet explained:** in about ten functions the only difference is which of si and di holds a
+pointer (or one local more on the stack). No source change found so far moves it; it may be a
+different release of the compiler than Visual C++ 1.52c.
+
+**Bugs found in the port:** the floor gunner (2:0B0C) resets its shot counter when it starts a
+burst; the port did not (fixed).
 
 Comparing whole executables
 ---------------------------
