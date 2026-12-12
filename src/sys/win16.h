@@ -14,6 +14,10 @@
 extern "C" {
 #endif
 
+/* The game's WinMain under another name: on Windows, WinMain is where a program starts, and the
+ * game's would start before the port (SDL's WinMain runs the port's main, which calls the game's). */
+#define WinMain game_WinMain
+
 /* --- types ------------------------------------------------------------------------------------- */
 
 typedef int BOOL;
