@@ -66,6 +66,10 @@ addresses). A function that differs is shown side by side with the original:
 MSVC_DIR=~/vc152/iso python decomp/tools/match.py cmp decomp/match/first.c
 ```
 
+For a function that is close, `decomp/tools/fdiff.py diff FILE.c FUNC` aligns its instructions
+with the original's and shows only what differs (`--slots` ignores stack-slot numbers), and
+`fdiff.py try FILE.c FUNC VARIANTS.c` compiles several versions of one function and ranks them.
+
 `MSVC_DIR` is the folder holding `MSVC15\BIN` (the CD's files, copied or extracted; nothing has
 to be installed). It needs `dosbox` and `pip install capstone`.
 
