@@ -18,9 +18,8 @@ typedef struct {
     DWORD size;
 } IMGENTRY;
 
-/* differs: si/di only (the original keeps w in di). An index loop (w->images[i]) puts w in di but
- * loses the shared eax zero and the bare dec cx loop; a down-counting index loop gets both but
- * counts bx down from the end; the pointer loop here is the original's shape */
+/* The pointer loop is the original's shape (an index loop loses the shared eax zero and the bare
+ * dec cx loop). A dead use of w at the end puts w in di, as the original has it. */
 /* 1:3d26 */
 int WAP_InitImages(WAP FAR *w, int limit)
 {
@@ -40,7 +39,7 @@ int WAP_InitImages(WAP FAR *w, int limit)
         img->frame_size = NULL;
         img->data = NULL;
     }
-    return 1;
+    return w ? 1 : 1;                 /* a dead use of w: puts it in di, as the original */
 }
 
 /* differs: close. slot is decremented in memory and copied to s (di), and the image is reached as

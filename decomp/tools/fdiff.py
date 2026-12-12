@@ -4,14 +4,15 @@
   fdiff.py diff FILE.c FUNC [--slots] [-n LINES]
       Aligns the function's instructions with the original's (as a diff, so a block that moved
       or an extra instruction does not throw off everything after it) and prints how similar
-      they are. Jump and call targets are ignored. --slots also ignores which stack slot
+      they are. Jump and call targets and the numbers in instructions a fixup fills in are
+      ignored. --slots also ignores which stack slot
       ([bp-N]) an instruction uses, to see how close a function is apart from its frame layout.
 
   fdiff.py try FILE.c FUNC VARIANTS.c
       VARIANTS.c holds other versions of FUNC, each a whole function, separated by lines
       `/* ---- */`. Each one is put in FILE.c in place of FUNC (from its address comment to the
-      next one), compiled, and ranked by the number of bytes that still differ. FILE.c itself
-      is not changed.
+      next one), compiled, and ranked by how many instructions line up with the original's (a
+      count of differing bytes says little once the length differs). FILE.c is not changed.
 
 Both need what match.py needs (MSVC_DIR, dosbox, capstone, gamefiles/MICRO1.EXE).
 """
@@ -53,10 +54,41 @@ def instructions(code, off, fix, slots):
         parts = line.split(None, 2)
         ins = parts[2] if len(parts) > 2 else ''
         ins = re.sub(r'^(j\w+|call|lcall) .*', r'\1', ins)
+        if parts[0].endswith('*'):                   # a fixup fills in part of it (an address)
+            ins = re.sub(r'0x[0-9a-f]+|\b\d+\b', '?', ins)
+            ins = re.sub(r'\[(\w+)\]', r'[\1 + ?]', ins)  # a displacement of 0 is not shown
         if slots:
             ins = re.sub(r'\[bp - (0x[0-9a-f]+|\d+)\]', '[bp-?]', ins)
         out.append((parts[0].rstrip('*'), ins))
     return out
+
+
+def original_length(seg, off):
+    """the original function's length: up to the next function's address in mm16.h"""
+    text = open(os.path.join(os.path.dirname(M.HERE), 'match', 'mm16.h')).read()
+    starts = sorted(int(a, 16) for s, a in re.findall(r'/\* ([12]):([0-9a-f]{4}) \*/', text)
+                    if int(s) == seg)
+    end = len(M.exe().segs[seg - 1].data)
+    if seg == 2 and off < 0x8A04:
+        end = 0x8A04                                  # the C run-time follows the game
+    return min([a for a in starts if a > off] + [end]) - off
+
+
+def align(got, seg, off, slots=False):
+    """the original's and the built instructions, their SequenceMatcher and how many line up"""
+    code, cfix = got
+    if len(code) % 2 == 0 and code[-1:] == b'\x90':
+        code = code[:-1]                              # the pad to an even length (see match.py)
+    want, efix = M.exe_function(seg, off, original_length(seg, off))
+    if len(want) % 2 == 0 and want[-1:] == b'\x00':
+        want = want[:-1]                              # the linker's fill
+    # the object's fixups mask the original too, as in match.py: MICRO1.EXE has no relocation
+    # records for data addresses (the linker filled them in)
+    fix = cfix | efix
+    a = instructions(want, off, fix, slots)
+    b = instructions(code, off, fix, slots)
+    sm = difflib.SequenceMatcher(None, [x[1] for x in a], [x[1] for x in b], autojunk=False)
+    return a, b, sm, sum(blk.size for blk in sm.get_matching_blocks())
 
 
 def diff(path, func, slots, context):
@@ -67,14 +99,7 @@ def diff(path, func, slots, context):
     got = obj.function(func)
     if got is None:
         sys.exit(f'{func}: not in the object file')
-    code, cfix = got
-    if len(code) % 2 == 0 and code[-1:] == b'\x90':
-        code = code[:-1]                              # the pad to an even length (see match.py)
-    want, efix = M.exe_function(seg, off, len(code))
-    a = instructions(want, off, efix, slots)
-    b = instructions(code, off, cfix, slots)
-    sm = difflib.SequenceMatcher(None, [x[1] for x in a], [x[1] for x in b], autojunk=False)
-    same = sum(blk.size for blk in sm.get_matching_blocks())
+    a, b, sm, same = align(got, seg, off, slots)
     print(f'{func} ({seg}:{off:04x}): {same} of {len(a)} instructions line up '
           f'({sm.ratio():.0%} similar{", stack slots ignored" if slots else ""})')
     for op, i1, i2, j1, j2 in sm.get_opcodes():
@@ -107,15 +132,21 @@ def try_variants(path, func, variants):
         obj, out = build(path, src)
         if obj is None:
             return k, None, out.strip().split('\n')[-1]
+        got = obj.function(func)
+        if got is None:
+            return k, None, f'{func} is not in the object file'
         line, good = M.compare(func, seg, off, obj)
-        n = 0 if good else int(re.search(r': (\d+) of', line).group(1))
-        return k, n, line.split('\n')[0]
+        if good:
+            return k, -1, 'MATCH'
+        a, b, sm, same = align(got, seg, off)
+        # a byte count is no use once the length differs (everything after is shifted)
+        return k, len(a) + len(b) - 2 * same, (f'{same} of {len(a)} instructions line up, '
+                                               f'{line.split(": ")[1].split(" differ")[0]} differ')
 
     with concurrent.futures.ThreadPoolExecutor(4) as ex:
         res = list(ex.map(one, range(len(parts))))
     for k, n, line in sorted(res, key=lambda r: (r[1] is None, r[1] or 0)):
-        first = parts[k].strip().split('\n')[0][:60]
-        print(f'variant {k + 1:>2}: {"compile failed" if n is None else line}   [{first}]')
+        print(f'variant {k + 1:>2}: {"compile failed: " if n is None else ""}{line}')
 
 
 def main():

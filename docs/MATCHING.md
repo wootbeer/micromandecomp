@@ -140,7 +140,9 @@ difference. What matched: `return w ? TRUE : TRUE;` (`WAP_InitRooms`, w in di) a
 `return drawn >= 0 ? TRUE : TRUE;` (`WAP_SetRoom`, `WAP_DrawRoomLayer`: drawn at [bp-4], i at
 [bp-2]); `return n ? spr : spr;` moves n to memory in `WAP_SpawnObject`. The original statement
 is not known, but trying a dead use of the variable at the end is the first thing to do for a
-si/di swap. `goto fail;` instead of early returns also changes which variable gets a register.
+si/di swap. `goto fail;` instead of early returns also changes which variable gets a register. It
+also fixed `WAP_InitImages` (`return w ? 1 : 1;`). Unused locals are dropped and do not change the
+frame size (`WAP_IdentityPal`'s frame is 10 bytes bigger in the original, cause unknown).
 
 **Headers:** the original was built with `STRICT` (handles are pointer types), which is what
 makes some stores of handles merge into 32-bit moves (`MIXPLAYPARAMS` in `Sound_Init`);

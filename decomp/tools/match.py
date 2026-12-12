@@ -224,7 +224,8 @@ FUNC = re.compile(r'/\*\s*(\d):([0-9a-fA-F]{4})\s*\*/\s*\n(?:\s*/\*(?:[^*]|\*(?!
 
 
 def check_file(path, flags=None):
-    """[(name, address, size, matched)] for the functions of one file; None if it didn't compile"""
+    """[(name, address, size, matched, (instructions lined up, of))] for the functions of one file;
+    None if it didn't compile"""
     data, out = compile_c(path, flags or DEFAULT_FLAGS, include=os.path.dirname(os.path.abspath(path)))
     if data is None:
         print(f'{os.path.basename(path)}: compile failed\n{out}')
@@ -235,7 +236,12 @@ def check_file(path, flags=None):
         seg, off, name = int(m.group(1)), int(m.group(2), 16), m.group(3)
         got = obj.function(name)
         text, good = compare(name, seg, off, obj)
-        res.append((name, f'{seg}:{off:04x}', len(got[0]) if got else 0, good))
+        close = None
+        if got and not good:
+            import fdiff
+            a, _, _, same = fdiff.align(got, seg, off)
+            close = (same, len(a))
+        res.append((name, f'{seg}:{off:04x}', len(got[0]) if got else 0, good, close))
     return res
 
 
@@ -248,7 +254,7 @@ def all_funcs():
 
 def status():
     here = os.path.join(os.path.dirname(HERE), 'match')
-    rows, total, done, nbytes = [], 0, 0, 0
+    rows, total, done, nbytes, near = [], 0, 0, 0, []
     for f in sorted(os.listdir(here)):
         if not f.endswith('.c'):
             continue
@@ -257,6 +263,7 @@ def status():
             rows.append(f'| {f} | does not compile | | |')
             continue
         ok = [r for r in res if r[3]]
+        near += [(r[4][1] - r[4][0], r[0], f, r[4]) for r in res if r[4]]
         total += len(res)
         done += len(ok)
         nbytes += sum(r[2] for r in ok)
@@ -270,6 +277,11 @@ def status():
             f'have {all_funcs()} functions in all (the C run-time at 2:8A04-A220 comes from the compiler\'s',
             'library and is not written).', '',
             '| File | Matching | Bytes | Functions |', '|---|---|---|---|'] + rows
+    text += ['', 'Closest to matching', '-------------------', '',
+             'The functions that differ, by how many of the original\'s instructions line up with the',
+             'built ones (`python decomp/tools/fdiff.py diff FILE FUNC` shows where they part).', '',
+             '| Function | File | Instructions lined up |', '|---|---|---|']
+    text += [f'| {n} | {f} | {c[0]} of {c[1]} |' for _, n, f, c in sorted(near)]
     open(os.path.join(here, 'STATUS.md'), 'w').write('\n'.join(text) + '\n')
     return 0
 
