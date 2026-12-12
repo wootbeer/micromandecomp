@@ -16,3 +16,6 @@ build/
 build-*/
 __pycache__/
 *.pyc
+# signing keys: never committed (docs/RELEASING.md)
+*.jks
+*.keystore

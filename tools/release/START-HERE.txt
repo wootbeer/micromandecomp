@@ -1,0 +1,15 @@
+MicroMan port @VERSION@
+
+This plays The Adventures of MicroMan, Adventure 1: Crazy Computers (1993, by Brian L. Goble).
+The game's own files are not included: you need a copy of MicroMan 1.5a.
+
+1. Copy the MICRO1 files (MICRO1.EXE, .IMG, .RMP, .PG1, .PG2, .M01 to .M04, .WAV) into the
+   gamefiles folder next to the program. Copy MICRO1.GSF and MICRO1.INI as well to keep your
+   saved games and settings.
+2. Start the program: @PROGRAM@
+3. F9 (or the Port menu) opens the port's settings: display, sound, controls. F5 quick saves,
+   F7 quick loads. A gamepad works too.
+
+Android: install the APK, start it, and pick your MicroMan zip or files when it asks.
+
+More: README.md, and https://github.com/wootbeer/micromandecomp

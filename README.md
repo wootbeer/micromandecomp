@@ -74,7 +74,9 @@ cmake --build build --config Release
   64-bit ARM and x86-64, and on devices with 16 KB memory pages.
 
 Every push is built for Linux, Windows and Android by GitHub Actions
-(`.github/workflows/build.yml`); the programs are under the run's Artifacts.
+(`.github/workflows/build.yml`); the programs are under the run's Artifacts. Ready-made downloads are
+on the [Releases](https://github.com/wootbeer/micromandecomp/releases) page; on Android, Obtainium
+can follow them for updates. How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
 
 Playing
 -------

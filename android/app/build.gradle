@@ -2,6 +2,18 @@ plugins {
     id 'com.android.application'
 }
 
+// The version is the port's, from VERSION at the top of the repository. versionCode, which Android
+// (and app stores, Obtainium) compare to tell an update, is made from it: 1.2.3 is 10203.
+def portVersion = rootProject.file('../VERSION').text.trim()
+def portVersionCode = portVersion.tokenize('.').collect { it as int }.with { it[0] * 10000 + it[1] * 100 + it[2] }
+
+// The release signing key: a keystore named by MICROMAN_KEYSTORE, with its passwords and alias in
+// MICROMAN_KEYSTORE_PASSWORD, MICROMAN_KEY_ALIAS and MICROMAN_KEY_PASSWORD (GitHub's release
+// workflow sets them from the repository's secrets). Without it the debug key is used, which is
+// fine for trying a build but not for releases: Android installs an update only if it is signed
+// with the same key as what is installed.
+def releaseKeystore = System.getenv('MICROMAN_KEYSTORE')
+
 android {
     namespace 'io.github.wootbeer.microman'
     compileSdk 34
@@ -11,8 +23,8 @@ android {
         applicationId 'io.github.wootbeer.microman'
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0'
+        versionCode portVersionCode
+        versionName portVersion
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release'
@@ -30,12 +42,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('MICROMAN_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('MICROMAN_KEY_ALIAS')
+                keyPassword System.getenv('MICROMAN_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            // signed with the debug key so a release build installs as it is; sign it with your
-            // own key to publish it
-            signingConfig signingConfigs.debug
+            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 

@@ -16,7 +16,9 @@
 
 #define PATH_SEP HOST_SEP
 
-#define PORT_VERSION "0.1.0"
+#ifndef PORT_VERSION                /* set from VERSION by CMakeLists.txt */
+#define PORT_VERSION "unknown"
+#endif
 
 int WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show);
 
