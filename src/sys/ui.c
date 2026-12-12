@@ -787,9 +787,9 @@ int DialogBox(HINSTANCE inst, LPCSTR name, HWND owner, DLGPROC proc)
     if (proc && proc((HWND)d, WM_INITDIALOG, (WPARAM)(uintptr_t)(f >= 0 ? &d->ctl[f] : NULL), 0) &&
         d->focus < 0)
         d->focus = f;
-    while (!d->ended)
+    while (!d->ended && !w16_close_wanted())
         w16_pump_once();
-    int result = d->result;
+    int result = d->ended ? d->result : IDCANCEL;
     dlg = d->prev;
     free(d->ctl);
     d->obj.kind = K_NONE;
@@ -1113,8 +1113,10 @@ int ui_message_box(LPCSTR txt, LPCSTR caption, UINT type)
         menu_close(1);
     w16_keys_release_all();
     plat_log("message box: %s: %s", m.caption, m.text);
-    while (!m.result)
+    while (!m.result && !w16_close_wanted())
         w16_pump_once();
+    if (!m.result)                      /* the window was closed: the last button (Cancel, No, OK) */
+        m.result = m.buttons[m.nbuttons - 1];
     mbox = prev;
     return m.result;
 }

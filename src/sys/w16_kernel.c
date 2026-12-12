@@ -340,7 +340,10 @@ HFILE _lopen(LPCSTR path, int mode)
     char full[1100];
     const char *m = (mode & 3) == OF_READ ? "rb" : "r+b";
     resolve(path, (mode & 3) != OF_READ, full, sizeof full);
-    return file_slot(hostfs_fopen(full, m));
+    FILE *f = hostfs_fopen(full, m);
+    if (!f)
+        plat_log("cannot open %s (as %s)", path, full);
+    return file_slot(f);
 }
 
 HFILE _lcreat(LPCSTR path, int attr)

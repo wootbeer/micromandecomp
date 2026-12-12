@@ -76,6 +76,17 @@ void plat_fatal(const char *fmt, ...)
     exit(1);
 }
 
+static void save_settings(void);
+
+void plat_exit_now(void)
+{
+    save_settings();
+    w16_sound_quit();
+    plat_log("exit: closed while the game was starting");
+    SDL_Quit();
+    exit(0);
+}
+
 uint32_t plat_ticks(void) { return SDL_GetTicks(); }
 void plat_wait(uint32_t ms) { if (ms) SDL_Delay(ms); }
 

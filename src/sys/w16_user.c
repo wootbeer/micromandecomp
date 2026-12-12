@@ -105,6 +105,8 @@ static MSG queue[QSIZE];
 static int qhead, qcount;
 static int quit_posted, quit_code;
 static int close_posted;        /* the player asked to quit: WM_CLOSE went to the main window */
+static int close_wanted;        /* the player asked to quit (maybe before the main window exists) */
+static int running;             /* the game has got to its message loop */
 static int paint_pending;
 
 typedef struct {
@@ -255,6 +257,7 @@ DWORD GetTickCount(void) { return w16_clock(); }
  * from a dialog's loop, as the game's WM_CLOSE frees everything and cannot run twice. */
 static void post_close(void)
 {
+    close_wanted = 1;
     if (main_win && !quit_posted && !close_posted) {
         close_posted = 1;
         w16_post((HWND)main_win, WM_CLOSE, 0, 0);
@@ -309,8 +312,18 @@ BOOL GetMessage(MSG *msg, HWND w, UINT first, UINT last)
     (void)w;
     (void)first;
     (void)last;
+    running = 1;
     next_message(msg, 1);
     return msg->message != WM_QUIT;
+}
+
+/* the player closed the window, or the game is quitting: a dialog or message box ends (as with
+ * Cancel), as it would not otherwise ever be answered */
+int w16_close_wanted(void)
+{
+    if (close_wanted && !running)
+        plat_exit_now();        /* still starting (a message box about missing files): nothing to keep */
+    return close_wanted || quit_posted;
 }
 
 /* for modal loops (dialogs, message boxes): handles what is waiting, without blocking */

@@ -49,6 +49,7 @@ void plat_text_input(int on);    /* the on-screen keyboard (where there is one) 
 
 /* from w16_user.c */
 void w16_pump_once(void);
+int w16_close_wanted(void);
 void w16_key(int vk, int down);
 int w16_key_is_down(int vk);
 void w16_keys_release_all(void);
